@@ -1333,7 +1333,9 @@ const payCtrl = {
           // 결제창 방식: 'forspay_ui'(포스페이 자체 결제 팝업 + FORSPAY_READY/RESULT 메시징) 또는
           // 'direct_pg_ui'(PG 호스팅 페이지 URL). 결제 핵심이라 env 플래그로 켜고 끈다 —
           // 기본은 direct_pg_ui 라 배포만으로 동작이 바뀌지 않는다. 테스트 후 FORSPAY_CHECKOUT_MODE=forspay_ui 로 활성화.
-          // 두 방식 모두 정산의 진실원은 noti_url 웹훅(forspayCallback) — 그건 공통으로 이미 처리된다.
+          // 두 방식 모두 결제완료 확정은 손님이 돌아올 때 서버가 거래조회로 한다(forspayReturn·forspayConfirm → 포스페이결과판정).
+          // noti_url 웹훅(forspayCallback)과 3시간마다 도는 대조는 복귀를 놓친 결제·포스페이 직권취소를 잡는 보조다
+          // (2026-11-23 포스페이 답: 노티는 통신 오류·직권취소 대비 보조, 거래 처리는 자체 DB로).
           const requested_mode = (process.env.FORSPAY_CHECKOUT_MODE === 'forspay_ui') ? 'forspay_ui' : 'direct_pg_ui';
 
           const session = await forspayCreateSession({
@@ -1967,7 +1969,10 @@ const payCtrl = {
     }
   },
   forspayCallback: async (req, res, next) => {
-    // 포스페이 웹훅(noti_url). 승인/취소 통지 — 공식 기록. 응답은 200.
+    // 포스페이 웹훅(noti_url). 승인/취소 통지 — 보조 경로다. 결제완료 확정은 복귀 때 거래조회가 먼저 하고(포스페이결과판정),
+    // 여기서는 복귀를 놓친 승인과 포스페이 쪽 직권취소를 잡는다. 같은 확정을 다시 해도 바뀌지 않는다(멱등).
+    // 웹훅은 늦게 오거나(실측 26~64초) 끝내 안 오기도 한다 — 이것만 믿고 복귀 때 확정을 빼면 결제완료가 늦어지거나 빠진다.
+    // 응답은 200, 조회 실패는 503 으로 답해 재전송을 받는다.
     try {
       const body = { ...req.query, ...req.body };
       // [진단·임시] 포스페이 웹훅 payload 에 할부 필드가 실리는지 확인용 — 키 이름만 기록(값 없음). 확인 후 제거.
@@ -2059,7 +2064,8 @@ const payCtrl = {
     // 결제결과 페이지에서 호출하는 '거래조회 기반 서버 확정'.
     //
     // 왜 필요한가:
-    //   문서상 브라우저 복귀(return_url·FORSPAY_RESULT)는 UX용이라 정산의 근거가 못 된다.
+    //   브라우저가 전하는 결과(return_url 의 result_cd·FORSPAY_RESULT)는 위조할 수 있어 그대로 믿지 않는다 —
+    //   서버가 거래조회로 승인을 확인해야 정산한다(그게 결제완료 확정의 주된 길이다, 웹훅은 보조).
     //   특히 PC 팝업 흐름은 FORSPAY_RESULT 수신 후 프론트 결과페이지로 바로 가서
     //   backend /forspay/return(정산)을 건너뛴다 → 승인됐는데 결제대기로 남는다.
     //   결과페이지가 이 API 로 거래조회해 approved 면 정산(멱등·원자적)하여 그 구멍을 메운다.
