@@ -55,9 +55,35 @@ export const reviewSettings = (dns) => {
         edit_days: Math.min(90, Math.max(0, Math.floor(수(s.review_edit_days, 7)))),
         best_max: Math.min(10, Math.max(0, Math.floor(수(s.review_best_max, 3)))),
         notice: String(s.review_notice ?? '').slice(0, 300),
+        // 후기 쓸 수 있는 사람(2026-12-02 사장님 결정). receiver=구매한 손님+선물받은 분(기본), open=누구나(로그인 회원).
+        // 「구매한 손님만」은 고를 수 없다(사장님 결정) — 목록에 없는 값은 기본값으로 읽는다.
+        scope: REVIEW_SCOPES.includes(s.review_scope) ? s.review_scope : REVIEW_SCOPE_DEFAULT,
+        // 「후기 운영 안내」에 가맹점이 덧붙이는 글(전자상거래법 제21조의4 — BEST 선정 기준·숨김 기준을 밝혀야 한다).
+        best_criteria: String(s.review_best_criteria ?? '').slice(0, 500),
+        hide_criteria: String(s.review_hide_criteria ?? '').slice(0, 500),
         ship_grace_days: 3, // 배송완료를 안 누르는 몰을 위해: 출고 뒤 이 날짜가 지나면 열린다
     };
 };
+
+// 후기 쓸 수 있는 사람 3단계. 프론트 src/utils/review.js 와 같아야 한다.
+export const REVIEW_SCOPES = ['receiver', 'open'];
+export const REVIEW_SCOPE_DEFAULT = 'receiver';
+export const allowsRecipient = (settings) => settings?.scope === 'receiver' || settings?.scope === 'open';
+
+// 확인 안 된 후기(누구나 쓰기로 쓰고 아직 구매 확인 안 한 것). 예전 후기(write_via NULL)는 여기 들지 않는다 —
+// 2026-09 이전 후기는 주문과 이어져 있지 않지만 그때 규칙으로 받은 것이라 그대로 센다.
+// ③이 아닌 몰에선 목록에서 빠지고, ③에선 보이되 별점 평균·분포·BEST 에서 빠진다.
+// ⚠ write_via 는 예전 후기에서 NULL 이다. `write_via='open'` 은 NULL 이면 NULL 이 되어 `NOT (...)` 전체가 NULL →
+//   예전 후기가 목록·평균에서 통째로 빠졌다(2026-12-02 실저장 시험에서 잡음). 그래서 NULL 안전 비교(<=>)를 쓴다.
+export const unverifiedSql = (alias = 'product_reviews') => `(${alias}.write_via <=> 'open' AND ${alias}.order_id IS NULL)`;
+// 손님 화면에 보일 후기·별점에 들어갈 후기 조건. hasScopeCols=false(마이그레이션 ⑤ 전)면 조건 없음.
+export const visibleExtraSql = (settings, alias = 'product_reviews', hasScopeCols = true) =>
+    hasScopeCols && settings?.scope !== 'open' ? ` AND NOT ${unverifiedSql(alias)} ` : '';
+export const ratedExtraSql = (alias = 'product_reviews', hasScopeCols = true) =>
+    hasScopeCols ? ` AND NOT ${unverifiedSql(alias)} ` : '';
+
+// 송장번호 비교용: 숫자만.
+export const invoiceDigits = (v) => String(v ?? '').replace(/[^0-9]/g, '');
 
 // 비회원 작성자 표시: 주문자 이름 첫 글자 + 나머지 * (김철수 → 김**, 홍길 → 홍*). 이름이 없으면 '구매자'.
 export const maskGuestName = (name) => {
@@ -137,14 +163,17 @@ export const orderTimes = async (trx) => {
 // 반환 { ok, state, reason, deadline, review }
 //   state: off | not_owner | canceled | written | not_yet | expired | writable
 // guest=true 는 '호출한 쪽이 전화번호+주문비밀번호로 이 주문의 주인임을 이미 확인했다'는 뜻이다(비회원 주문만).
-export const reviewState = async ({ brand, userId, line, trx, existing, times, guest = false }) => {
+// recipient=true 는 '호출한 쪽이 송장번호+받은 분 휴대폰으로 이 주문을 받은 사람임을 이미 확인했다'는 뜻이다.
+export const reviewState = async ({ brand, userId, line, trx, existing, times, guest = false, recipient = false }) => {
     const s = reviewSettings(brand);
     if (!s.enabled) return { ok: false, state: 'off', reason: '후기 기능을 사용하지 않는 몰입니다.' };
-    if (guest) {
+    if (recipient) {
+        if (!allowsRecipient(s)) return { ok: false, state: 'off', reason: '이 몰은 구매한 손님만 후기를 받습니다.' };
+    } else if (guest) {
         if (!s.allow_guest) return { ok: false, state: 'off', reason: '이 몰은 회원 구매자만 후기를 받습니다.' };
         if (Number(trx?.user_id) > 0) return { ok: false, state: 'not_owner', reason: '회원으로 주문하신 경우 로그인 후 주문내역에서 써 주세요.' };
     }
-    if (!guest && (!(Number(userId) > 0) || Number(trx?.user_id) !== Number(userId))) return { ok: false, state: 'not_owner', reason: '구매한 회원만 후기를 쓸 수 있습니다.' };
+    if (!guest && !recipient && (!(Number(userId) > 0) || Number(trx?.user_id) !== Number(userId))) return { ok: false, state: 'not_owner', reason: '구매한 회원만 후기를 쓸 수 있습니다.' };
     if (isAddonLine(line?.order_groups)) return { ok: false, state: 'not_owner', reason: '구매한 회원만 후기를 쓸 수 있습니다.' };
     const canceled = Number(trx?.is_cancel) === 1 || Number(trx?.is_cancel_trans) === 1
         || Number(line?.cancel_count || 0) >= Number(line?.order_count || 0);
@@ -196,8 +225,17 @@ export const hideReviewsForCanceled = async (trans_id) => {
         const whole = Number(trx.is_cancel) === 1 || Number(trx.is_cancel_trans) === 1;
         const gone = lines.filter((l) => whole || Number(l.cancel_count || 0) >= Number(l.order_count || 0));
         if (!gone.length) return 0;
+        const scopeCols = await hasColumn('product_reviews', 'write_via');
+        // 누구나 쓰기로 먼저 쓰고 나중에 이 주문으로 구매 확인한 후기는 숨기지 않고 「구매 확인」만 뗀다
+        // (그 후기는 주문과 상관없이 쓴 글이다 — 2026-12-02 결정).
+        if (scopeCols) {
+            const [u] = await writePool.query(
+                `UPDATE product_reviews SET order_id=NULL, trans_id=0, verified_via=NULL, verified_at=NULL, is_best=0
+                  WHERE order_id IN (?) AND write_via='open' AND is_delete=0`, [gone.map((l) => l.id)]);
+            if (u?.affectedRows > 0) logger.info(`[review] 주문 취소로 구매 확인 해제 ${u.affectedRows}건 trans_id=${tid}`);
+        }
         const [r] = await writePool.query(
-            `UPDATE product_reviews SET is_hidden=1, hidden_reason='주문 취소' WHERE order_id IN (?) AND is_delete=0 AND is_hidden=0`,
+            `UPDATE product_reviews SET is_hidden=1, hidden_reason='주문 취소'${scopeCols ? ', hidden_at=NOW()' : ''} WHERE order_id IN (?) AND is_delete=0 AND is_hidden=0`,
             [gone.map((l) => l.id)]);
         if (r?.affectedRows > 0) {
             for (const pid of new Set(gone.map((l) => l.product_id))) await invalidateReviewCache(trx.brand_id, pid);
@@ -210,4 +248,4 @@ export const hideReviewsForCanceled = async (trans_id) => {
     }
 };
 
-export default { REVIEW_DEFAULT_ON_SHOPGO, reviewSettings, maskWriter, maskGuestName, parseImages, imagesOf, isAddonLine, optionTextOf, orderTimes, reviewState, invalidateReviewCache, hideReviewsForCanceled };
+export default { REVIEW_DEFAULT_ON_SHOPGO, REVIEW_SCOPES, REVIEW_SCOPE_DEFAULT, allowsRecipient, unverifiedSql, visibleExtraSql, ratedExtraSql, invoiceDigits, reviewSettings, maskWriter, maskGuestName, parseImages, imagesOf, isAddonLine, optionTextOf, orderTimes, reviewState, invalidateReviewCache, hideReviewsForCanceled };

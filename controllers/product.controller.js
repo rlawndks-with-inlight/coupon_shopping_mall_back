@@ -11,6 +11,7 @@ import { saveOptionGroups, saveCombinations } from "../utils.js/product-options.
 import { saveProductOrderFormFields } from "../utils.js/order-form.js";
 import { loadSellerScope, parseIdList, sellerBrandCondition } from "../utils.js/seller-scope.js";
 import { planForProduct, applyPlan } from "../utils.js/seller-price.js";
+import { ratedExtraSql } from "../utils.js/review-policy.js";
 
 const table_name = 'products';
 
@@ -844,7 +845,8 @@ const productCtrl = {
                     // 같은 파일 99행의 review_count 는 is_delete=0 을 걸고 있어 둘이 어긋나 있었다.
                     // 2026-09-14: 별점이 1~5 정수로 통일됐다(migrations/2026-09-14_product_reviews_v2.sql) — 예전 /2 를 뺀다.
                     //   숨긴 후기(is_hidden)는 평균에서도 빠진다. 소수 첫째 자리(4.7).
-                    sql: `SELECT ROUND(AVG(scope), 1) AS product_average_scope, COUNT(*) AS product_review_count FROM product_reviews WHERE product_id=? AND is_delete=0${(await hasColumn('product_reviews', 'is_hidden')) ? ' AND is_hidden=0' : ''}`,
+                    //   2026-12-02: 확인 안 된 후기(누구나 쓰기로 쓰고 구매 확인 전)도 평균·건수에서 빠진다(후기 영역 요약과 같은 기준).
+                    sql: `SELECT ROUND(AVG(scope), 1) AS product_average_scope, COUNT(*) AS product_review_count FROM product_reviews WHERE product_id=? AND is_delete=0${(await hasColumn('product_reviews', 'is_hidden')) ? ' AND is_hidden=0' : ''}${ratedExtraSql('product_reviews', await hasColumn('product_reviews', 'write_via'))}`,
                     params: [productId],
                 },
                 {

@@ -12,6 +12,7 @@ import { orderPasswordCandidates } from "../utils.js/order-password.js";
 import {
     reviewSettings, maskWriter, maskGuestName, parseImages, imagesOf, isAddonLine, optionTextOf,
     orderTimes, reviewState, invalidateReviewCache,
+    allowsRecipient, unverifiedSql, visibleExtraSql, ratedExtraSql, invoiceDigits,
 } from "../utils.js/review-policy.js";
 
 // 상품후기.
@@ -37,6 +38,8 @@ const 별점검사 = (scope) => {
 };
 
 const v2Ready = async () => (await hasColumn(table_name, 'order_id')) && (await hasColumn(table_name, 'is_hidden'));
+// 마이그레이션 ⑤(2026-12-02_product_reviews_scope.sql) — 받은 분 후기·누구나 쓰기·나중 구매 확인·숨긴 시각.
+const scopeReady = async () => (await v2Ready()) && (await hasColumn(table_name, 'write_via')) && (await hasColumn(table_name, 'guest_name'));
 // 「도움돼요」 표(product_review_votes)가 있나. 마이그레이션 ③ 전엔 버튼이 준비 중이라고 답한다.
 let votesTable = null;
 const votesReady = async () => {
@@ -63,6 +66,8 @@ const shapePublic = (row, settings, { manager = false } = {}) => {
         // 비회원 후기(user_id<=0)는 작성 때 가려 둔 주문자 이름(guest_name)을 쓴다.
         writer: Number(row.user_id) > 0 ? maskWriter(row.nickname || row.user_name) : (row.guest_name || '구매자'),
         is_guest: Number(row.user_id) > 0 ? 0 : 1,
+        // 「구매 확인」 = 이 몰에서 결제된 주문 줄과 이어진 후기(구매자·받은 분·나중 확인 모두). 손님 화면엔 이것 하나만 보인다.
+        verified: row.order_id ? 1 : 0,
         reply_content: row.reply_content ?? null, replied_at: row.replied_at ?? null,
         helpful_count: Number(row.helpful_count) || 0, is_best: Number(row.is_best) || 0, is_hidden: Number(row.is_hidden) || 0,
         hidden_reason: row.hidden_reason ?? null,
@@ -75,8 +80,73 @@ const shapePublic = (row, settings, { manager = false } = {}) => {
         out.product_img = row.product_img;
         out.ord_num = row.ord_num;
         out.report_count = Number(row.report_count) || 0;
+        // 확인 경로 — 관리자만 본다(이의 제기·겹침 확인용).
+        out.write_via = row.write_via ?? null;
+        out.verified_via = row.verified_via ?? null;
+        out.verified_at = row.verified_at ?? null;
+        out.hidden_at = row.hidden_at ?? null;
+        out.via_label = viaLabel(row);
+        if (row.write_via === 'recipient') out.writer_name = `${row.guest_name || '받은 분'} (받은 분)`;
     }
     return out;
+};
+
+// 관리자 화면의 「확인 경로」 글자.
+const viaLabel = (row) => {
+    if (row?.write_via === 'recipient') return '받은 분(송장 확인)';
+    if (row?.write_via === 'open') {
+        if (!row?.order_id) return '확인 안 됨';
+        return { member: '작성 후 확인됨(회원 주문)', guest: '작성 후 확인됨(비회원 주문)', recipient: '작성 후 확인됨(받은 상품)' }[row?.verified_via] || '작성 후 확인됨';
+    }
+    if (!row?.order_id) return '예전 후기';
+    return Number(row?.user_id) > 0 ? '구매자(회원)' : '구매자(비회원)';
+};
+
+// 새 경로(받은 분·누구나 쓰기)의 별점·본문·사진 검사. 통과하면 저장할 칸들을 돌려준다.
+const 본문검사 = (settings, { scope, content, images }) => {
+    const 별점잘못 = 별점검사(scope);
+    if (별점잘못) return { error: 별점잘못 };
+    const text = String(content ?? '').replace(/\r\n/g, '\n').trim();
+    if ([...text].length < settings.min_length) return { error: "후기가 너무 짧습니다. 조금 더 적어 주세요." };
+    if ([...text].length > settings.max_length) return { error: "후기는 1,000자 이내로 입력해 주세요." };
+    let imgs = settings.allow_photo ? parseImages(images, 99) : [];
+    if (imgs.length > settings.max_images) return { error: "사진은 최대 5장까지 올릴 수 있습니다." };
+    imgs = imgs.slice(0, settings.max_images);
+    return { fields: { scope: parseInt(scope, 10), content: text, images: JSON.stringify(imgs), content_img: imgs[0] ?? null, profile_img: null, title: null } };
+};
+
+// ── 받은 분 본인 확인 ─────────────────────────────────────────────────────
+// 송장번호(상자에 붙은 송장) + 받은 분 휴대폰 번호. 받은 분 전화는 암호화돼 있어(PII) 송장으로 좁힌 뒤 풀어서 비교한다.
+// 송장은 배송지(주문 한 건)마다 따로라 「여러 곳으로 배송」도 배송지별로 확인된다.
+const recipientCred = (req) => {
+    const b = req.body ?? {};
+    const r = (b.recipient && typeof b.recipient === 'object') ? b.recipient : {};
+    return {
+        invoice: String(r.invoice ?? b['recipient[invoice]'] ?? '').trim(),
+        phone: String(r.phone ?? b['recipient[phone]'] ?? '').trim(),
+    };
+};
+const 숫자만 = (v) => String(v ?? '').replace(/[^0-9]/g, '');
+const recipientTrxIds = async (brandId, { invoice, phone }) => {
+    const inv = invoiceDigits(invoice);
+    const ph = 숫자만(phone);
+    if (!brandId || inv.length < 8 || ph.length < 9) return [];
+    const [rows] = await readPool.query(
+        `SELECT id, receiver_phone FROM transactions
+          WHERE brand_id=? AND is_delete=0 AND invoice_num<>''
+            AND REPLACE(REPLACE(REPLACE(invoice_num,'-',''),' ',''),'.','')=?
+          ORDER BY id DESC LIMIT 20`, [brandId, inv]);
+    return rows.filter((r) => 숫자만(decPii(r.receiver_phone)) === ph).map((r) => Number(r.id));
+};
+const recipientOwnedReview = async (decode_dns, reviewId, req) => {
+    const brandId = Number(decode_dns?.id) || 0;
+    if (!reviewId || !brandId) return { error: '리뷰를 찾을 수 없습니다.' };
+    if (!(await scopeReady())) return { error: '후기 기능 준비 중입니다.' };
+    const [[row]] = await readPool.query(`SELECT * FROM ${table_name} WHERE id=? LIMIT 1`, [reviewId]);
+    if (!row || Number(row.is_delete) === 1 || Number(row.brand_id) !== brandId || row.write_via !== 'recipient') return { error: '리뷰를 찾을 수 없습니다.' };
+    const ids = await recipientTrxIds(brandId, recipientCred(req));
+    if (!ids.includes(Number(row.trans_id))) return { error: '송장번호와 휴대폰 번호를 다시 확인해 주세요.' };
+    return row;
 };
 
 const 사진있음조건 = (v2) => v2
@@ -129,19 +199,22 @@ const guestOwnedReview = async (decode_dns, reviewId, req) => {
     if (!reviewId || !brandId) return { error: '리뷰를 찾을 수 없습니다.' };
     if (!(await guestReady())) return { error: '후기 기능 준비 중입니다.' };
     const [[row]] = await readPool.query(`SELECT * FROM ${table_name} WHERE id=? LIMIT 1`, [reviewId]);
-    if (!row || Number(row.is_delete) === 1 || Number(row.brand_id) !== brandId || Number(row.user_id) > 0) return { error: '리뷰를 찾을 수 없습니다.' };
+    // 받은 분이 쓴 후기는 주문자(비회원)라도 고치거나 지울 수 없다 — 같은 주문이라도 쓴 사람이 다르다.
+    if (!row || Number(row.is_delete) === 1 || Number(row.brand_id) !== brandId || Number(row.user_id) > 0 || row.write_via === 'recipient') return { error: '리뷰를 찾을 수 없습니다.' };
     const ids = await guestTrxIds(brandId, guestCred(req));
     if (!ids.includes(Number(row.trans_id))) return { error: '주문 정보를 확인할 수 없습니다. 전화번호와 주문 비밀번호를 다시 확인해 주세요.' };
     return row;
 };
 
 // 주문 줄들 → 후기 판정(회원 writable 과 비회원 guestWritable 이 같이 쓴다)
-const judgeLines = async ({ brand, brandId, userId, lines, guest = false }) => {
+const judgeLines = async ({ brand, brandId, userId, lines, guest = false, recipient = false }) => {
     const orderIds = lines.map((l) => l.order_id);
     let existingByOrder = new Map();
+    const scopeCols = await scopeReady();
     if (orderIds.length) {
         const [ex] = await readPool.query(
             `SELECT id, order_id, user_id, is_delete, is_hidden, hidden_reason, rewrite_count, scope, content, images, content_img, profile_img, created_at
+                    ${scopeCols ? ', write_via, hidden_at' : ''}
                FROM ${table_name} WHERE brand_id=? AND order_id IN (?)`,
             [brandId, orderIds]);
         existingByOrder = new Map(ex.map((r) => [Number(r.order_id), r]));
@@ -154,18 +227,27 @@ const judgeLines = async ({ brand, brandId, userId, lines, guest = false }) => {
         const trx = { id: l.trans_id, user_id: l.user_id, trx_status: l.trx_status, is_cancel: l.is_cancel, is_cancel_trans: l.is_cancel_trans, updated_at: l.updated_at };
         if (!timesByTrx.has(l.trans_id)) timesByTrx.set(l.trans_id, await orderTimes(trx));
         const existing = existingByOrder.get(Number(l.order_id));
-        const st = await reviewState({ brand, userId, line: l, trx, existing, times: timesByTrx.get(l.trans_id), guest });
+        const st = await reviewState({ brand, userId, line: l, trx, existing, times: timesByTrx.get(l.trans_id), guest, recipient });
         const alive = st.review && Number(st.review.is_delete) === 0;
+        // 한 줄에 후기는 1건이고 먼저 쓴 사람 것이다. 그 후기를 쓴 사람이 지금 묻는 사람이 아니면 내용·수정은 주지 않는다.
+        //   회원: user_id 가 같아야 / 비회원 주문자: 비회원 후기이면서 받은 분 후기가 아니어야 / 받은 분: 받은 분 후기여야
+        const 쓴사람같음 = alive && (recipient
+            ? st.review.write_via === 'recipient'
+            : guest
+                ? Number(st.review.user_id) <= 0 && st.review.write_via !== 'recipient'
+                : Number(st.review.user_id) === Number(userId));
+        if (alive && !쓴사람같음) { st.state = 'taken'; st.reason = '이 주문에는 이미 다른 분이 후기를 썼습니다.'; }
         const row = {
             order_id: l.order_id, trans_id: l.trans_id, ord_num: l.ord_num, product_id: l.product_id,
             product_name: l.product_name || l.order_name, product_img: l.product_img,
             option_text: optionTextOf(l.order_groups), ordered_at: l.ordered_at, trx_status: l.trx_status,
             state: st.state, reason: st.reason ?? null, deadline: st.deadline ? new Date(st.deadline) : null,
-            review_id: alive ? st.review.id : null,
-            review_hidden: alive && Number(st.review.is_hidden) === 1 ? (st.review.hidden_reason || '숨김') : null,
+            review_id: 쓴사람같음 ? st.review.id : null,
+            review_hidden: 쓴사람같음 && Number(st.review.is_hidden) === 1 ? (st.review.hidden_reason || '숨김') : null,
+            review_hidden_at: 쓴사람같음 && Number(st.review.is_hidden) === 1 ? (st.review.hidden_at ?? null) : null,
         };
-        // 비회원은 상품 화면에서 '내 후기'를 알아볼 수 없다 — 주문조회 화면에서 고치고 지우도록 내용을 같이 준다.
-        if (guest && alive) {
+        // 비회원·받은 분은 상품 화면에서 '내 후기'를 알아볼 수 없다 — 그 자리에서 고치고 지우도록 내용을 같이 준다.
+        if ((guest || recipient) && 쓴사람같음) {
             const created = st.review.created_at ? new Date(st.review.created_at).getTime() : 0;
             row.review = {
                 id: st.review.id, scope: Number(st.review.scope) || 0, content: st.review.content ?? '',
@@ -209,8 +291,18 @@ const productReviewCtrl = {
             const settings = reviewSettings(decode_dns);
 
             // 내가 누른 「도움돼요」 표시. 목록 캐시는 손님 공통이므로 캐시된 뒤에 사람별로 합친다.
-            const withVoted = async (d) => {
+            // 내 후기 중 숨김 처리된 것(my_hidden)도 여기서 붙인다 — 숨김도 삭제로 보므로(전자상거래법 제21조의4)
+            // 작성자에게 사유와 이의 제기 방법을 알린다. 문자·메일 수단이 없어 화면 안내로 알린다.
+            const withVoted = async (d0) => {
                 const me = Number(decode_user?.id) || 0;
+                let d = d0;
+                if (me > 0 && v2) {
+                    const [mh] = await readPool.query(
+                        `SELECT id, hidden_reason${(await scopeReady()) ? ', hidden_at' : ''} FROM ${table_name}
+                          WHERE brand_id=? AND product_id=? AND user_id=? AND is_delete=0 AND is_hidden=1 ORDER BY id DESC LIMIT 5`,
+                        [brandId, productIdNum, me]);
+                    if (mh.length) d = { ...d, my_hidden: mh.map((x) => ({ id: x.id, reason: x.hidden_reason || '숨김', hidden_at: x.hidden_at ?? null })) };
+                }
                 if (!(me > 0) || !settings.use_helpful || !(await votesReady())) return d;
                 const ids = (d?.content ?? []).map((x) => x.id).filter(Boolean);
                 if (!ids.length) return d;
@@ -230,6 +322,8 @@ const productReviewCtrl = {
             let where = ` WHERE ${table_name}.brand_id=? AND ${table_name}.product_id=? AND ${table_name}.is_delete=0 `;
             const params = [brandId, productIdNum];
             if (v2) where += ` AND ${table_name}.is_hidden=0 `;
+            // 누구나 쓰기(③)가 아닌 몰은 확인 안 된 후기를 보이지 않는다(③에서 바꾼 몰에 남은 글).
+            where += visibleExtraSql(settings, table_name, await scopeReady());
             if (photo_only) where += ` AND ${사진있음조건(v2)} `;
 
             const orderBy = {
@@ -279,9 +373,13 @@ const productReviewCtrl = {
                 } catch (e) { /* 캐시는 곁가지 */ }
             }
             const v2 = await v2Ready();
-            const visible = ` ${table_name}.brand_id=? AND ${table_name}.product_id=? AND ${table_name}.is_delete=0 ${v2 ? `AND ${table_name}.is_hidden=0` : ''} `;
+            const sc = await scopeReady();
+            const visible = ` ${table_name}.brand_id=? AND ${table_name}.product_id=? AND ${table_name}.is_delete=0 ${v2 ? `AND ${table_name}.is_hidden=0` : ''} `
+                + visibleExtraSql(settings, table_name, sc);
+            // 별점 평균·분포는 확인된 후기만(③에서 확인 안 된 후기는 목록에만 보인다 — 2026-12-02 결정).
             const [dist] = await readPool.query(
-                `SELECT scope, COUNT(*) AS n FROM ${table_name} WHERE ${visible} GROUP BY scope`, [brandId, productIdNum]);
+                `SELECT scope, COUNT(*) AS n FROM ${table_name} WHERE ${visible} ${ratedExtraSql(table_name, sc)} GROUP BY scope`, [brandId, productIdNum]);
+            const [[allCount]] = await readPool.query(`SELECT COUNT(*) AS n FROM ${table_name} WHERE ${visible}`, [brandId, productIdNum]);
             const [[photo]] = await readPool.query(
                 `SELECT COUNT(*) AS n FROM ${table_name} WHERE ${visible} AND ${사진있음조건(v2)}`, [brandId, productIdNum]);
             const [photoRows] = await readPool.query(
@@ -303,9 +401,11 @@ const productReviewCtrl = {
             }
             const data = {
                 enabled: settings.enabled,
-                count, avg: count ? Math.round((sum / count) * 10) / 10 : 0, distribution,
+                // count = 보이는 후기 전부, rated_count = 별점 평균에 들어간 후기(③에서만 다를 수 있다)
+                count: Math.max(count, Number(allCount?.n) || 0), rated_count: count,
+                avg: count ? Math.round((sum / count) * 10) / 10 : 0, distribution,
                 photo_count: Number(photo?.n) || 0, photos,
-                settings: { allow_photo: settings.allow_photo, min_length: settings.min_length, max_length: settings.max_length, max_images: settings.max_images, notice: settings.notice, edit_days: settings.edit_days, window_days: settings.window_days },
+                settings: { allow_photo: settings.allow_photo, min_length: settings.min_length, max_length: settings.max_length, max_images: settings.max_images, notice: settings.notice, edit_days: settings.edit_days, window_days: settings.window_days, scope: settings.scope },
             };
             if (cacheKey) { try { await redisClient.set(cacheKey, JSON.stringify(data), { EX: 300 }); } catch (e) { /* */ } }
             return response(req, res, 100, "success", data);
@@ -391,6 +491,14 @@ const productReviewCtrl = {
                 `SELECT id, is_delete, is_hidden, rewrite_count FROM ${table_name} WHERE order_id=? LIMIT 1`, [line.order_id]);
             const st = await reviewState({ brand, userId, line, trx: line, existing });
             if (!st.ok) return response(req, res, -100, st.reason, false);
+            const sc = await scopeReady();
+            // 누구나 쓰기로 이미 쓴 후기가 있으면 새로 쓰지 않고 그 후기에 구매 확인을 붙인다(1인 1상품 1건).
+            if (sc) {
+                const [[openRow]] = await readPool.query(
+                    `SELECT id FROM ${table_name} WHERE brand_id=? AND product_id=? AND user_id=? AND is_delete=0 AND ${unverifiedSql(table_name)} LIMIT 1`,
+                    [brandId, line.product_id, userId]);
+                if (openRow) return response(req, res, -100, "이미 쓰신 후기가 있습니다. 그 후기에서 「구매 확인하기」를 눌러 주세요.", false);
+            }
 
             const 별점잘못 = 별점검사(scope);
             if (별점잘못) return response(req, res, -100, 별점잘못, false);
@@ -412,12 +520,14 @@ const productReviewCtrl = {
             let id;
             if (existing) {
                 // 삭제 뒤 같은 줄에 다시 쓰는 경우(1회). 같은 행을 되살린다 — order_id 가 UNIQUE 라 새 행을 못 만든다.
+                // 지운 사람이 받은 분이었을 수도 있으니 작성자·경로를 이번 사람으로 다시 적는다.
                 await writePool.query(
-                    `UPDATE ${table_name} SET scope=?, content=?, images=?, content_img=?, profile_img=NULL, title=NULL, option_text=?,
+                    `UPDATE ${table_name} SET scope=?, content=?, images=?, content_img=?, profile_img=NULL, title=NULL, option_text=?, user_id=?,
+                            ${sc ? 'write_via=NULL, verified_via=NULL, verified_at=NULL, hidden_at=NULL, guest_name=NULL,' : ''}
                             is_delete=0, is_hidden=0, hidden_reason=NULL, reply_content=NULL, reply_user_id=NULL, replied_at=NULL,
                             helpful_count=0, report_count=0, is_best=0, rewrite_count=rewrite_count+1, created_at=NOW(), updated_at=NOW()
                       WHERE id=?`,
-                    [fields.scope, fields.content, fields.images, fields.content_img, fields.option_text, existing.id]);
+                    [fields.scope, fields.content, fields.images, fields.content_img, fields.option_text, userId, existing.id]);
                 id = existing.id;
             } else {
                 const result = await insertQuery(table_name, {
@@ -571,8 +681,10 @@ const productReviewCtrl = {
             };
             let id;
             if (existing) {
+                const sc = await scopeReady();
                 await writePool.query(
                     `UPDATE ${table_name} SET scope=?, content=?, images=?, content_img=?, profile_img=NULL, title=NULL, option_text=?, guest_name=?, user_id=0,
+                            ${sc ? 'write_via=NULL, verified_via=NULL, verified_at=NULL, hidden_at=NULL,' : ''}
                             is_delete=0, is_hidden=0, hidden_reason=NULL, reply_content=NULL, reply_user_id=NULL, replied_at=NULL,
                             helpful_count=0, report_count=0, is_best=0, rewrite_count=rewrite_count+1, created_at=NOW(), updated_at=NOW()
                       WHERE id=?`,
@@ -648,6 +760,229 @@ const productReviewCtrl = {
         }
     },
 
+    // ── 받은 분(송장번호 + 받은 분 휴대폰) ───────────────────────────────────
+    // ②구매자+받은 분 · ③누구나 몰에서만. 받은 분 후기는 user_id=0, write_via='recipient', 작성자 표시는 받은 분 이름을 가린 모양.
+    // 상품 화면의 「받은 상품 후기 쓰기」 창이 부른다. 받은 분은 상품 화면에서 '내 후기'를 알아볼 수 없어 같은 창에서 고치고 지운다.
+
+    // 이 상품의 받은 주문 줄과 작성 가능 여부. { product_id, recipient: { invoice, phone } }
+    recipientWritable: async (req, res, next) => {
+        try {
+            const decode_dns = checkDns(req.cookies.dns);
+            const brandId = Number(decode_dns?.id) || 0;
+            const settings = reviewSettings(decode_dns);
+            const productIdNum = parseInt(req.body?.product_id, 10) || 0;
+            if (!brandId || !settings.enabled || !allowsRecipient(settings) || !(await scopeReady())) {
+                return response(req, res, -100, "이 몰은 구매한 손님만 후기를 받습니다.", false);
+            }
+            const ids = await recipientTrxIds(brandId, recipientCred(req));
+            if (!ids.length) return response(req, res, -100, "송장번호와 휴대폰 번호를 다시 확인해 주세요.", false);
+            let sql = `${LINE_SELECT} WHERE t.brand_id=? AND t.id IN (?) AND t.trx_status IN (15,20,25) `;
+            const params = [brandId, ids];
+            if (productIdNum) { sql += ` AND o.product_id=? `; params.push(productIdNum); }
+            const [lines] = await readPool.query(sql + ` ORDER BY o.id DESC LIMIT 50`, params);
+            const out = await judgeLines({ brand: decode_dns, brandId, userId: 0, lines, recipient: true });
+            if (!out.length) return response(req, res, -100, "이 송장으로 받은 주문에 이 상품이 없습니다.", false);
+            return response(req, res, 100, "success", { lines: out, writable_count: out.filter((x) => x.state === 'writable').length });
+        } catch (err) {
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 받은 분 작성. { recipient, order_id, scope, content, images }
+    recipientCreate: async (req, res, next) => {
+        try {
+            const decode_dns = checkDns(req.cookies.dns);
+            const brandId = Number(decode_dns?.id) || 0;
+            if (!brandId) return response(req, res, -400, "brand_id 또는 product_id가 올바르지 않습니다.", false);
+            if (!(await scopeReady())) return response(req, res, -100, "후기 기능 준비 중입니다.", false);
+            const brand = await brandRow(brandId);
+            const settings = reviewSettings(brand);
+            if (!settings.enabled) return response(req, res, -100, "후기 기능을 사용하지 않는 몰입니다.", false);
+            if (!allowsRecipient(settings)) return response(req, res, -100, "이 몰은 구매한 손님만 후기를 받습니다.", false);
+
+            const line = await orderLine(req.body?.order_id, brandId);
+            if (!line) return response(req, res, -100, "주문 정보를 찾을 수 없습니다.", false);
+            const ids = await recipientTrxIds(brandId, recipientCred(req));
+            if (!ids.includes(Number(line.trans_id))) return response(req, res, -100, "송장번호와 휴대폰 번호를 다시 확인해 주세요.", false);
+            const [[existing]] = await readPool.query(
+                `SELECT id, is_delete, is_hidden, rewrite_count FROM ${table_name} WHERE order_id=? LIMIT 1`, [line.order_id]);
+            const st = await reviewState({ brand, userId: 0, line, trx: line, existing, recipient: true });
+            if (!st.ok) return response(req, res, -100, st.state === 'written' ? '이 주문에는 이미 후기가 있습니다.' : st.reason, false);
+            const chk = 본문검사(settings, req.body ?? {});
+            if (chk.error) return response(req, res, -100, chk.error, false);
+            const [[product]] = await readPool.query(`SELECT id FROM products WHERE id=? AND brand_id=? AND is_delete=0 LIMIT 1`, [line.product_id, brandId]);
+            if (!product) return response(req, res, -100, "상품을 찾을 수 없습니다.", false);
+
+            // 받은 분 이름도 암호화돼 있다 — 작성 때 한 번 풀어 가린 모양만 적는다.
+            const [[trx]] = await readPool.query(`SELECT receiver FROM transactions WHERE id=? LIMIT 1`, [line.trans_id]);
+            const guestName = maskGuestName(decPii(trx?.receiver));
+            const fields = { ...chk.fields, option_text: optionTextOf(line.order_groups), guest_name: guestName };
+            let id;
+            if (existing) {
+                await writePool.query(
+                    `UPDATE ${table_name} SET scope=?, content=?, images=?, content_img=?, profile_img=NULL, title=NULL, option_text=?, guest_name=?, user_id=0,
+                            write_via='recipient', verified_via=NULL, verified_at=NULL, hidden_at=NULL,
+                            is_delete=0, is_hidden=0, hidden_reason=NULL, reply_content=NULL, reply_user_id=NULL, replied_at=NULL,
+                            helpful_count=0, report_count=0, is_best=0, rewrite_count=rewrite_count+1, created_at=NOW(), updated_at=NOW()
+                      WHERE id=?`,
+                    [fields.scope, fields.content, fields.images, fields.content_img, fields.option_text, guestName, existing.id]);
+                id = existing.id;
+            } else {
+                const result = await insertQuery(table_name, {
+                    brand_id: brandId, product_id: line.product_id, trans_id: line.trans_id, order_id: line.order_id, user_id: 0,
+                    write_via: 'recipient', ...fields,
+                });
+                id = result?.insertId;
+            }
+            await invalidateReviewCache(brandId, line.product_id, id);
+            return response(req, res, 100, "success", { id });
+        } catch (err) {
+            if (err?.code === 'ER_DUP_ENTRY') return response(req, res, -100, "이 주문에는 이미 후기가 있습니다.", false);
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 받은 분 수정. { recipient, scope, content, images }
+    recipientUpdate: async (req, res, next) => {
+        try {
+            const decode_dns = checkDns(req.cookies.dns);
+            const reviewId = parseInt(req.params.id, 10) || 0;
+            const row = await recipientOwnedReview(decode_dns, reviewId, req);
+            if (row?.error) return response(req, res, -100, row.error, false);
+            const settings = reviewSettings(await brandRow(row.brand_id));
+            const created = row.created_at ? new Date(row.created_at).getTime() : 0;
+            if (Date.now() > created + settings.edit_days * 86400000) return response(req, res, -100, "후기 수정 기간이 지났습니다.", false);
+            const chk = 본문검사(settings, { scope: req.body?.scope ?? row.scope, content: req.body?.content ?? row.content, images: req.body?.images ?? row.images });
+            if (chk.error) return response(req, res, -100, chk.error, false);
+            const { scope, content, images, content_img } = chk.fields;
+            await updateQuery(table_name, { scope, content, images, content_img, profile_img: null }, reviewId);
+            await invalidateReviewCache(row.brand_id, row.product_id, reviewId);
+            return response(req, res, 100, "success", {});
+        } catch (err) {
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 받은 분 삭제(소프트). { recipient }
+    recipientRemove: async (req, res, next) => {
+        try {
+            const decode_dns = checkDns(req.cookies.dns);
+            const reviewId = parseInt(req.params.id, 10) || 0;
+            const row = await recipientOwnedReview(decode_dns, reviewId, req);
+            if (row?.error) return response(req, res, -100, row.error, false);
+            await deleteQuery(table_name, { id: reviewId });
+            await invalidateReviewCache(row.brand_id, row.product_id, reviewId);
+            return response(req, res, 100, "success", {});
+        } catch (err) {
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // ── 누구나 쓰기(③) ───────────────────────────────────────────────────
+    // 로그인한 회원이 주문 없이 쓴다. 「구매 확인」 표시 없이 목록에만 보이고, 별점 평균·분포·BEST 에서 빠진다.
+    // 한 사람이 한 상품에 1건. 나중에 구매 확인(verify)하면 그 주문 줄에 붙는다.
+    // { product_id, scope, content, images }
+    openCreate: async (req, res, next) => {
+        try {
+            const decode_user = checkLevel(req.cookies.token, 0, res);
+            const decode_dns = checkDns(req.cookies.dns);
+            const brandId = Number(decode_dns?.id) || 0;
+            const userId = Number(decode_user?.id) || 0;
+            if (!brandId) return response(req, res, -400, "brand_id 또는 product_id가 올바르지 않습니다.", false);
+            if (!(userId > 0)) return response(req, res, -100, "로그인을 해주세요.", false);
+            if (Number(decode_user?.level) >= 10) return response(req, res, -100, "관리자 계정으로는 후기를 쓸 수 없습니다.", false);
+            if (!(await scopeReady())) return response(req, res, -100, "후기 기능 준비 중입니다.", false);
+            const brand = await brandRow(brandId);
+            const settings = reviewSettings(brand);
+            if (!settings.enabled) return response(req, res, -100, "후기 기능을 사용하지 않는 몰입니다.", false);
+            if (settings.scope !== 'open') return response(req, res, -100, "이 몰은 구매한 손님만 후기를 받습니다.", false);
+            const productIdNum = parseInt(req.body?.product_id, 10) || 0;
+            const [[product]] = await readPool.query(`SELECT id FROM products WHERE id=? AND brand_id=? AND is_delete=0 LIMIT 1`, [productIdNum, brandId]);
+            if (!product) return response(req, res, -100, "상품을 찾을 수 없습니다.", false);
+            const [[mine]] = await readPool.query(
+                `SELECT id FROM ${table_name} WHERE brand_id=? AND product_id=? AND user_id=? AND is_delete=0 LIMIT 1`, [brandId, productIdNum, userId]);
+            if (mine) return response(req, res, -100, "이미 이 상품에 후기를 쓰셨습니다.", false);
+            const chk = 본문검사(settings, req.body ?? {});
+            if (chk.error) return response(req, res, -100, chk.error, false);
+            const result = await insertQuery(table_name, {
+                brand_id: brandId, product_id: productIdNum, trans_id: 0, order_id: null, user_id: userId,
+                write_via: 'open', option_text: null, ...chk.fields,
+            });
+            const id = result?.insertId;
+            if (!id) return response(req, res, -100, "후기를 저장하지 못했습니다. 다시 시도해 주세요.", false);
+            await invalidateReviewCache(brandId, productIdNum, id);
+            return response(req, res, 100, "success", { id });
+        } catch (err) {
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 나중 구매 확인. 누구나 쓰기로 쓴 내 후기를 이 상품을 사거나 받은 주문 줄에 붙인다.
+    // { method: 'member' | 'guest' | 'recipient', guest?: { buyer_phone, password }, recipient?: { invoice, phone } }
+    // 붙일 수 있는 줄 = 지금 그 길로 후기를 쓸 수 있는 줄(받은 뒤·기한 안·취소 아님·그 줄에 후기 없음).
+    verify: async (req, res, next) => {
+        try {
+            const decode_user = checkLevel(req.cookies.token, 0, res);
+            const decode_dns = checkDns(req.cookies.dns);
+            const brandId = Number(decode_dns?.id) || 0;
+            const userId = Number(decode_user?.id) || 0;
+            const reviewId = parseInt(req.params.id, 10) || 0;
+            if (!(userId > 0)) return response(req, res, -100, "로그인을 해주세요.", false);
+            if (!(await scopeReady())) return response(req, res, -100, "후기 기능 준비 중입니다.", false);
+            const [[row]] = await readPool.query(`SELECT * FROM ${table_name} WHERE id=? LIMIT 1`, [reviewId]);
+            if (!row || Number(row.is_delete) === 1 || Number(row.brand_id) !== brandId || Number(row.user_id) !== userId) return response(req, res, -404, "리뷰를 찾을 수 없습니다.", false);
+            if (row.order_id) return response(req, res, -100, "이미 구매 확인된 후기입니다.", false);
+            if (row.write_via !== 'open') return response(req, res, -404, "리뷰를 찾을 수 없습니다.", false);
+            const brand = await brandRow(brandId);
+            const settings = reviewSettings(brand);
+            if (!settings.enabled) return response(req, res, -100, "후기 기능을 사용하지 않는 몰입니다.", false);
+
+            const method = ['member', 'guest', 'recipient'].includes(req.body?.method) ? req.body.method : 'member';
+            let ids = [];
+            if (method === 'member') {
+                const [r] = await readPool.query(`SELECT id FROM transactions WHERE brand_id=? AND user_id=? AND is_delete=0 ORDER BY id DESC LIMIT 200`, [brandId, userId]);
+                ids = r.map((x) => Number(x.id));
+            } else if (method === 'guest') {
+                if (!settings.allow_guest) return response(req, res, -100, "이 몰은 회원 구매자만 후기를 받습니다.", false);
+                ids = await guestTrxIds(brandId, guestCred(req));
+            } else {
+                if (!allowsRecipient(settings)) return response(req, res, -100, "이 몰은 구매한 손님만 후기를 받습니다.", false);
+                ids = await recipientTrxIds(brandId, recipientCred(req));
+            }
+            const 못찾음 = { member: "이 상품을 구매한 주문을 찾지 못했습니다.", guest: "주문 정보를 확인할 수 없습니다. 전화번호와 주문 비밀번호를 다시 확인해 주세요.", recipient: "송장번호와 휴대폰 번호를 다시 확인해 주세요." }[method];
+            if (!ids.length) return response(req, res, -100, 못찾음, false);
+            const [lines] = await readPool.query(
+                `${LINE_SELECT} WHERE t.brand_id=? AND t.id IN (?) AND o.product_id=? AND t.trx_status IN (15,20,25) ORDER BY o.id DESC LIMIT 50`,
+                [brandId, ids, row.product_id]);
+            if (!lines.length) return response(req, res, -100, "이 상품을 구매한 주문을 찾지 못했습니다.", false);
+            const judged = await judgeLines({ brand, brandId, userId: method === 'member' ? userId : 0, lines, guest: method === 'guest', recipient: method === 'recipient' });
+            // 그 줄에 지운 후기 행이 남아 있으면(UNIQUE) 붙일 수 없다 — 빈 줄만 고른다.
+            const [taken] = await readPool.query(`SELECT order_id FROM ${table_name} WHERE order_id IN (?)`, [judged.map((x) => x.order_id).concat([0])]);
+            const 쓴줄 = new Set(taken.map((x) => Number(x.order_id)));
+            const pick = judged.find((x) => x.state === 'writable' && !쓴줄.has(Number(x.order_id)));
+            if (!pick) {
+                const why = judged.find((x) => x.state !== 'writable')?.reason;
+                return response(req, res, -100, why || "이 주문으로는 구매 확인을 할 수 없습니다.", false);
+            }
+            const line = lines.find((l) => Number(l.order_id) === Number(pick.order_id));
+            const [u] = await writePool.query(
+                `UPDATE ${table_name} SET order_id=?, trans_id=?, option_text=?, verified_via=?, verified_at=NOW() WHERE id=? AND order_id IS NULL AND is_delete=0`,
+                [pick.order_id, pick.trans_id, optionTextOf(line?.order_groups), method, reviewId]);
+            if (!(u?.affectedRows > 0)) return response(req, res, -100, "이 주문으로는 구매 확인을 할 수 없습니다.", false);
+            await invalidateReviewCache(brandId, row.product_id, reviewId);
+            return response(req, res, 100, "success", { order_id: pick.order_id });
+        } catch (err) {
+            if (err?.code === 'ER_DUP_ENTRY') return response(req, res, -100, "이 주문에는 이미 후기가 있습니다.", false);
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
     // ── 관리자 ────────────────────────────────────────────────────────────
 
     // 전 상품 후기 목록. ?page&page_size&scope&has_photo=1&no_reply=1&hidden=1|0&is_best=1&search&s_dt&e_dt&product_id
@@ -671,6 +1006,12 @@ const productReviewCtrl = {
             if (v2 && String(q.no_reply) === '1') where += ` AND (${table_name}.reply_content IS NULL OR ${table_name}.reply_content='') `;
             if (v2 && (String(q.hidden) === '1' || String(q.hidden) === '0')) { where += ` AND ${table_name}.is_hidden=? `; params.push(Number(q.hidden)); }
             if (v2 && String(q.is_best) === '1') where += ` AND ${table_name}.is_best=1 `;
+            // 확인 경로: unverified=확인 안 됨, recipient=받은 분, later=작성 후 확인됨
+            if (await scopeReady()) {
+                if (q.via === 'unverified') where += ` AND ${unverifiedSql(table_name)} `;
+                if (q.via === 'recipient') where += ` AND ${table_name}.write_via='recipient' `;
+                if (q.via === 'later') where += ` AND ${table_name}.write_via='open' AND ${table_name}.order_id IS NOT NULL `;
+            }
             const productId = parseInt(q.product_id, 10) || 0;
             if (productId) { where += ` AND ${table_name}.product_id=? `; params.push(productId); }
             const search = String(q.search ?? '').trim();
@@ -744,7 +1085,11 @@ const productReviewCtrl = {
             if (!(await hasColumn(table_name, 'is_hidden'))) return response(req, res, -100, "후기 기능 준비 중입니다.", false);
             const hidden = Number(req.body?.is_hidden) === 1 ? 1 : 0;
             const reason = hidden ? String(req.body?.hidden_reason ?? '').trim().slice(0, 100) || '관리자 숨김' : null;
-            await writePool.query(`UPDATE ${table_name} SET is_hidden=?, hidden_reason=?, is_best=IF(?=1, 0, is_best) WHERE id=?`, [hidden, reason, hidden, reviewId]);
+            // 숨긴 시각 — 작성자에게 보이는 숨김 안내(사유·이의 제기 방법)가 쓴다.
+            const sc = await scopeReady();
+            await writePool.query(
+                `UPDATE ${table_name} SET is_hidden=?, hidden_reason=?, is_best=IF(?=1, 0, is_best)${sc ? ', hidden_at=IF(?=1, NOW(), NULL)' : ''} WHERE id=?`,
+                sc ? [hidden, reason, hidden, hidden, reviewId] : [hidden, reason, hidden, reviewId]);
             await invalidateReviewCache(row.brand_id, row.product_id, reviewId);
             return response(req, res, 100, "success", {});
         } catch (err) {
@@ -760,13 +1105,15 @@ const productReviewCtrl = {
             const decode_dns = checkDns(req.cookies.dns);
             if (!decode_user) return lowLevelException(req, res);
             const reviewId = parseInt(req.params.id, 10) || 0;
-            const [[row]] = await readPool.query(`SELECT id, brand_id, product_id, is_hidden FROM ${table_name} WHERE id=?`, [reviewId]);
+            const sc = await scopeReady();
+            const [[row]] = await readPool.query(`SELECT id, brand_id, product_id, is_hidden, order_id${sc ? ', write_via' : ''} FROM ${table_name} WHERE id=?`, [reviewId]);
             if (!row) return response(req, res, -404, "리뷰를 찾을 수 없습니다.", false);
             if (!isItemBrandIdSameDnsId(decode_dns, row)) return lowLevelException(req, res);
             if (!(await hasColumn(table_name, 'is_best'))) return response(req, res, -100, "후기 기능 준비 중입니다.", false);
             const on = Number(req.body?.is_best) === 1 ? 1 : 0;
             if (on) {
                 if (Number(row.is_hidden) === 1) return response(req, res, -100, "숨긴 후기는 BEST로 지정할 수 없습니다.", false);
+                if (row.write_via === 'open' && !row.order_id) return response(req, res, -100, "구매 확인된 후기만 BEST로 지정할 수 있습니다.", false);
                 const settings = reviewSettings(await brandRow(row.brand_id));
                 const [[{ n }]] = await readPool.query(
                     `SELECT COUNT(*) AS n FROM ${table_name} WHERE product_id=? AND is_delete=0 AND is_hidden=0 AND is_best=1 AND id<>?`, [row.product_id, reviewId]);

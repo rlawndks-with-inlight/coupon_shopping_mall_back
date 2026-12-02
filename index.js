@@ -96,6 +96,9 @@ const guestReviewLimiter = rateLimit({
     message: { result: -429, message: '시도가 너무 많습니다. 잠시 후 다시 시도해주세요.', data: false },
 });
 app.use('/api/product-reviews/guest', guestReviewLimiter);
+// 받은 분 후기·나중 구매 확인도 송장번호+전화번호(또는 주문비밀번호)를 몸통으로 받는다 — 같은 제한.
+app.use('/api/product-reviews/recipient', guestReviewLimiter);
+app.use('/api/product-reviews/:id/verify', guestReviewLimiter);
 // express.json() 제거됨 - bodyParser.json()이 동일 역할 수행
 
 // 한글 자소 분리(NFD) → 조합형(NFC) 정규화 미들웨어

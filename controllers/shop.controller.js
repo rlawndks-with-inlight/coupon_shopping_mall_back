@@ -190,7 +190,8 @@ const shopCtrl = {
             product_review_sql += ` LEFT JOIN products ON product_reviews.product_id=products.id `;
             product_review_sql += ` WHERE product_reviews.brand_id=? `;
             // 숨긴 후기(관리자 숨김·주문 취소)는 홈 「후기」 섹션에도 안 나간다. 컬럼은 2026-09-14 마이그레이션이 만든다.
-            product_review_sql += ` AND product_reviews.is_delete=0${(await hasColumn('product_reviews', 'is_hidden')) ? ' AND product_reviews.is_hidden=0' : ''} ORDER BY id DESC LIMIT 0, 10`;
+            // 확인 안 된 후기(누구나 쓰기로 쓰고 구매 확인 전)는 홈에 내걸지 않는다(2026-12-02).
+            product_review_sql += ` AND product_reviews.is_delete=0${(await hasColumn('product_reviews', 'is_hidden')) ? ' AND product_reviews.is_hidden=0' : ''}${(await hasColumn('product_reviews', 'write_via')) ? " AND NOT (product_reviews.write_via <=> 'open' AND product_reviews.order_id IS NULL)" : ''} ORDER BY id DESC LIMIT 0, 10`;
 
             //상품문의
             let product_faq_columns = [
