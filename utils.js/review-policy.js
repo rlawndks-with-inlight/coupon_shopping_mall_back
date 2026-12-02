@@ -57,6 +57,8 @@ export const reviewSettings = (dns) => {
         notice: String(s.review_notice ?? '').slice(0, 300),
         // 후기 쓸 수 있는 사람(2026-12-02 사장님 결정). receiver=구매한 손님+선물받은 분(기본), open=누구나(로그인 회원).
         // 「구매한 손님만」은 고를 수 없다(사장님 결정) — 목록에 없는 값은 기본값으로 읽는다.
+        // 2026-12-02 사장님: 「누구나」도 빼고 하나로 통일. open 코드는 남겨 두되 목록에 없어 쓰이지 않는다
+        // (매장 판매처럼 필요한 가맹점이 생기면 목록에 'open' 을 되살리면 된다 — 프론트 src/utils/review.js 도 같이).
         scope: REVIEW_SCOPES.includes(s.review_scope) ? s.review_scope : REVIEW_SCOPE_DEFAULT,
         // 「후기 운영 안내」에 가맹점이 덧붙이는 글(전자상거래법 제21조의4 — BEST 선정 기준·숨김 기준을 밝혀야 한다).
         best_criteria: String(s.review_best_criteria ?? '').slice(0, 500),
@@ -66,7 +68,7 @@ export const reviewSettings = (dns) => {
 };
 
 // 후기 쓸 수 있는 사람 3단계. 프론트 src/utils/review.js 와 같아야 한다.
-export const REVIEW_SCOPES = ['receiver', 'open'];
+export const REVIEW_SCOPES = ['receiver'];
 export const REVIEW_SCOPE_DEFAULT = 'receiver';
 export const allowsRecipient = (settings) => settings?.scope === 'receiver' || settings?.scope === 'open';
 

@@ -23,6 +23,7 @@ router.route('/manage').get(productReviewCtrl.manage);       // 관리자 목록
 router.route('/:id/verify').post(productReviewCtrl.verify);  // 누구나 쓰기 후기를 나중에 구매 확인
 router.route('/:id/reply').put(productReviewCtrl.reply);     // 판매자 답글
 router.route('/:id/hide').put(productReviewCtrl.hide);       // 숨김/해제
+router.route('/:id/contact').get(productReviewCtrl.contact); // 숨길 때 작성자 연락처(관리자)
 router.route('/:id/best').put(productReviewCtrl.best);       // BEST 지정/해제
 router.route('/:id/helpful').put(productReviewCtrl.helpful); // 도움돼요 누르기/취소(회원)
 router

@@ -592,7 +592,9 @@ const productReviewCtrl = {
         }
     },
 
-    // 삭제(소프트). 본인 또는 관리자(레벨>=10, 같은 브랜드).
+    // 삭제(소프트). 본인 또는 플랫폼 관리자(레벨>=50, 같은 브랜드).
+    // 2026-12-02: 가맹점 관리자(10~49)는 지우지 못하고 「숨기기(사유 선택)」만 한다 — 전자상거래법 제21조의4 는
+    // 숨김과 삭제를 같이 보고 사유를 작성자에게 알리게 하는데, 삭제는 사유를 받지 않아 작성자에게 그냥 사라져 보였다.
     remove: async (req, res, next) => {
         try {
             const decode_user = checkLevel(req.cookies.token, 0, res);
@@ -604,7 +606,10 @@ const productReviewCtrl = {
             if (!isItemBrandIdSameDnsId(decode_dns, row)) return lowLevelException(req, res);
             const loginUserId = Number(decode_user?.id) || 0;
             const loginLevel = Number(decode_user?.level) || 0;
-            if (!(loginLevel >= 10 || (loginUserId > 0 && Number(row.user_id) === loginUserId))) return lowLevelException(req, res);
+            if (loginLevel >= 10 && loginLevel < 50 && !(loginUserId > 0 && Number(row.user_id) === loginUserId)) {
+                return response(req, res, -100, "후기는 삭제 대신 숨기기(사유 선택)로 내려 주세요.", false);
+            }
+            if (!(loginLevel >= 50 || (loginUserId > 0 && Number(row.user_id) === loginUserId))) return lowLevelException(req, res);
             await deleteQuery(table_name, { id: reviewId });
             await invalidateReviewCache(row.brand_id, row.product_id, reviewId);
             return response(req, res, 100, "success", {});
@@ -1066,6 +1071,37 @@ const productReviewCtrl = {
             }
             await invalidateReviewCache(row.brand_id, row.product_id, reviewId);
             return response(req, res, 100, "success", {});
+        } catch (err) {
+            logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 숨길 때 작성자에게 알릴 연락처(관리자, 같은 브랜드). 문자 발송 수단이 없어 가맹점이 직접 연락한다(2026-12-02).
+    // 목록 응답에 싣지 않고 숨기기 창을 열 때 한 건씩만 준다(개인정보를 목록 전체에 실어 보내지 않게).
+    //   선물받은 분 → 그 주문의 받는 분 휴대폰 / 회원 → 회원 휴대폰 / 비회원 주문자 → 주문자 휴대폰 / 주문 없는 예전 후기 → 없음
+    contact: async (req, res, next) => {
+        try {
+            const decode_user = checkLevel(req.cookies.token, 10, res);
+            const decode_dns = checkDns(req.cookies.dns);
+            if (!decode_user) return lowLevelException(req, res);
+            const reviewId = parseInt(req.params.id, 10) || 0;
+            const [[row]] = await readPool.query(`SELECT * FROM ${table_name} WHERE id=?`, [reviewId]);
+            if (!row) return response(req, res, -404, "리뷰를 찾을 수 없습니다.", false);
+            if (!isItemBrandIdSameDnsId(decode_dns, row)) return lowLevelException(req, res);
+            let phone = '', who = '';
+            if (row.write_via === 'recipient' && Number(row.trans_id) > 0) {
+                const [[t]] = await readPool.query(`SELECT receiver_phone FROM transactions WHERE id=? AND brand_id=?`, [row.trans_id, row.brand_id]);
+                phone = decPii(t?.receiver_phone); who = '선물받은 분';
+            } else if (Number(row.user_id) > 0) {
+                const [[u]] = await readPool.query(`SELECT phone_num FROM users WHERE id=?`, [row.user_id]);
+                phone = decPii(u?.phone_num); who = '회원';
+            } else if (Number(row.trans_id) > 0) {
+                const [[t]] = await readPool.query(`SELECT buyer_phone FROM transactions WHERE id=? AND brand_id=?`, [row.trans_id, row.brand_id]);
+                phone = decPii(t?.buyer_phone); who = '비회원 주문자';
+            }
+            const [[p]] = await readPool.query(`SELECT product_name FROM products WHERE id=?`, [row.product_id]);
+            return response(req, res, 100, "success", { phone: String(phone ?? '').trim(), who, product_name: p?.product_name ?? '' });
         } catch (err) {
             logger.error(JSON.stringify(err?.response?.data || err?.message || err));
             return response(req, res, -200, 서버오류문구(err), false);
