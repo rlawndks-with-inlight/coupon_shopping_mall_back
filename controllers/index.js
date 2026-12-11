@@ -36,6 +36,7 @@ import sellerProductsCtrl from './seller_products.controller.js';
 import phoneRegistrationCtrl from './phone_registration.controller.js';
 import merchantApplicationCtrl from './merchant_application.controller.js';
 import excelLogCtrl from './excel_log.controller.js';
+import alimtalkCtrl from './alimtalk.controller.js';
 
 export {
     brandCtrl,
@@ -74,4 +75,5 @@ export {
     phoneRegistrationCtrl,
     merchantApplicationCtrl,
     excelLogCtrl,
+    alimtalkCtrl,
 };

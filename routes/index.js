@@ -35,6 +35,7 @@ import sellerProductsRoutes from "./seller_products.route.js";
 import phoneRegistrationRoutes from "./phone_registration.route.js";
 import merchantApplicationRoutes from "./merchant_application.route.js";
 import excelLogRoutes from "./excel_log.route.js";
+import alimtalkRoutes from "./alimtalk.route.js";
 
 const router = express.Router(); // eslint-disable-line new-cap
 
@@ -81,6 +82,8 @@ router.use("/dashboards", dashboardRoutes);
 router.use("/phone-registration", phoneRegistrationRoutes);
 router.use("/merchant-application", merchantApplicationRoutes);
 router.use("/excel-logs", excelLogRoutes);
+// 가맹점 새 주문 알림톡 — 본사 화면 전용(2026-12-11)
+router.use("/alimtalk", alimtalkRoutes);
 
 //user
 router.use("/shop", shopRoutes);

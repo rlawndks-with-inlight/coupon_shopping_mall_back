@@ -179,7 +179,7 @@ const getMasterBrand = async () => {
 // → (1) 유효한 로그인 토큰, (2) 요구 레벨, (3) '본사 브랜드 소속' 또는 플랫폼 관리자(레벨50+)까지 확인한다.
 //    가맹점 관리자는 brand_id가 자기 하위 브랜드이고 레벨이 40이므로 (3)에서 차단된다.
 // 통과 시 { decode_user, master }(master는 못 찾으면 null), 실패 시 응답을 보내고 null 반환.
-const requireMasterManager = async (req, res, minLevel = 10) => {
+export const requireMasterManager = async (req, res, minLevel = 10) => {
     const decode_user = checkLevel(req.cookies.token, minLevel, res);
     if (!decode_user || !isMasterManager(req)) {
         await response(req, res, -403, "권한이 없습니다", false);

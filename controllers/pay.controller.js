@@ -29,6 +29,7 @@ import { applyCancelEffects, markCanceled, getCancelState, cancelLines, withCanc
 import { 결제주문번호, 묶음주문들, 묶음금액, 묶음현금환불, 묶음주문번호, 묶음최대 } from "../utils.js/pay-group.js";
 import { logTrx, actorOf } from "../utils.js/trx-log.js";
 import { 늦은승인정리 } from "../utils.js/late-approve.js";
+import { 새주문알림예약 } from "../utils.js/alimtalk.js";
 
 
 const table_name = "transactions";
@@ -1205,6 +1206,7 @@ const payCtrl = {
           await writePool.query(`UPDATE transactions SET trx_status=-1 WHERE id=? AND trx_status=5`, [trans_id]);
           return 결제실패응답(trans_id, req, res, -100, result?.data?.resultMsg, false);
         } else {
+          새주문알림예약(trans_id); // 이 결제수단은 저장할 때 이미 결제완료(5)다
           return response(req, res, 100, "success", {
             id: trans_id,
           });
@@ -1559,6 +1561,7 @@ const payCtrl = {
         }
         await logTrx({ trans_id: id, brand_id: dns_data?.id, kind: 'approve', from_status: Number(pay_data?.trx_status), to_status: 5, actor: { type: 'system' }, note: 'PG 승인 확정' });
         await 늦은승인정리(pay_data, { note: 'PG 통지' });
+        새주문알림예약(id); // 가맹점 새 주문 알림톡(켜진 몰만, 응답은 안 기다림)
         // 적립은 정책 함수 한 곳에서 센다 — 여기서 직접 곱하면 적립률 상한(100%)이 안 걸린다.
         const 쌓을것 = 적립예정({ dns: dns_data, 결제금액: amount });
         if (쌓을것 > 0) {
@@ -2169,6 +2172,7 @@ async function settlePayletterTransaction(transId, data = {}) {
   }, transId);
   await logTrx({ trans_id: transId, brand_id: trx.brand_id, kind: 'approve', from_status: Number(trx.trx_status), to_status: 5, actor: { type: 'system' }, note: '페이레터 승인 확정' });
   await 늦은승인정리(trx, { note: '페이레터' });
+  새주문알림예약(transId); // 이 함수는 읽고-쓰기라 경합에 샌다 — 두 번 불려도 알림톡 기록의 UNIQUE 가 한 번만 보낸다
 
   // 포인트 적립 (기존 pays.result 성공 로직과 동일)
   let brandRows = await readPool.query(`SELECT * FROM brands WHERE id=?`, [trx.brand_id]);
@@ -2280,6 +2284,7 @@ async function settleForspayTransaction(transId, txn = {}, extra = {}) {
   }
   await logTrx({ trans_id: transId, brand_id: trx.brand_id, kind: 'approve', from_status: Number(trx.trx_status), to_status: 5, actor: { type: 'system' }, note: '포스페이 승인 확정' });
   await 늦은승인정리(trx, { note: '포스페이' });
+  새주문알림예약(transId); // 가맹점 새 주문 알림톡(켜진 몰만, 응답은 안 기다림)
 
   // 포인트 적립 (우리가 방금 정산을 확정한 경우에만 — 위 affectedRows 로 1회 보장)
   let brandRows = await readPool.query(`SELECT * FROM brands WHERE id=?`, [trx.brand_id]);
@@ -2331,6 +2336,7 @@ async function 묶음정산(trx, txn, data) {
   const trx_dt = trx_dttm.includes(' ') ? trx_dttm.split(' ')[0] : trx_dttm;
   const trx_tm = trx_dttm.includes(' ') ? trx_dttm.split(' ')[1] : '';
   let setting = null;
+  let 바꾼수 = 0;
   for (const r of rows) {
     if (![0, -1].includes(Number(r.trx_status)) || Number(r.is_cancel_trans) === 1) continue;
     const [바꿈] = await writePool.query(
@@ -2338,6 +2344,7 @@ async function 묶음정산(trx, txn, data) {
         WHERE id=? AND trx_status IN (0, -1) AND IFNULL(is_cancel_trans,0)=0`,
       [data.trx_id ?? r.trx_id, (data.appr_num ?? '').toString(), (data.card_num ?? '').toString(), trx_dt, trx_tm, r.id]);
     if (!바꿈?.affectedRows) continue;
+    바꾼수 += 1;
     await logTrx({ trans_id: r.id, brand_id: r.brand_id, kind: 'approve', from_status: Number(r.trx_status), to_status: 5, actor: { type: 'system' },
       note: `포스페이 승인 확정(묶음 ${rows.length}곳 중 ${rows.findIndex((x) => Number(x.id) === Number(r.id)) + 1})` });
     await 늦은승인정리(r, { note: '포스페이' });
@@ -2350,6 +2357,8 @@ async function 묶음정산(trx, txn, data) {
       if (point > 0) await insertQuery('points', { brand_id: r.brand_id, user_id: r.user_id, sender_id: 0, point, type: 0, trans_id: r.id });
     }
   }
+  // 묶음은 결제가 하나라 알림도 한 번(묶음 번호 기준) — 우리가 실제로 바꾼 주문이 있을 때만
+  if (바꾼수 > 0) 새주문알림예약(trx.id);
   return true;
 }
 
