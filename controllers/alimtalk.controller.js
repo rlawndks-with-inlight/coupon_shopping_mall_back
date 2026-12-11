@@ -4,7 +4,7 @@ import 'dotenv/config';
 import logger from "../utils.js/winston/index.js";
 import { readPool, writePool } from "../config/db-pool.js";
 import { requireMasterManager } from "./merchant_application.controller.js";
-import { 알림톡준비상태, 새주문템플릿, 템플릿채우기, 번호목록, 휴대폰정리, 휴대폰인가, 받을번호최대, 시험알림 } from "../utils.js/alimtalk.js";
+import { 알림톡준비상태, 새주문템플릿, 새주문단추, 템플릿채우기, 번호목록, 휴대폰정리, 휴대폰인가, 받을번호최대, 시험알림 } from "../utils.js/alimtalk.js";
 
 // 가맹점 새 주문 알림톡 — 본사(마스터) 화면 전용(2026-12-11 사장님: "본사만 켤 수 있게").
 //   과금 방식(충전형·정산형)이 정해지기 전이라 가맹점 관리자에게는 메뉴도 API 도 없다.
@@ -29,7 +29,7 @@ const alimtalkCtrl = {
             if (!auth) return;
             const { master } = auth;
             const 준비 = 알림톡준비상태();
-            const 보기글 = 템플릿채우기(새주문템플릿, { 쇼핑몰명: '우리몰', 주문번호: '12345678', 상품명: '과메기 선물세트 외 2건', 결제금액: '45,000', 주문일시: '2026-12-11 14:30' });
+            const 보기글 = 템플릿채우기(새주문템플릿, { 쇼핑몰명: '우리몰', 상품명: '과메기 1kg 외 2건', 결제금액: '45,000' }) + `\n\n[${새주문단추.name}] 단추: 그 몰 관리자 화면(예: 몰주소/manager)`;
             if (!master?.id) return response(req, res, 100, "success", { ...준비, sample: 보기글, merchants: [] });
             const [몰] = await readPool.query(
                 `SELECT id, name, dns FROM brands WHERE parent_id=? AND is_delete=0 ORDER BY id DESC`, [master.id]);
