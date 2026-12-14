@@ -18,7 +18,10 @@ const paymentModuleCtrl = {
             // 결제모듈 행에는 PG 자격증명(pay_key·mid·tid)이 들어 있다.
             // 5개 메서드 전부 로그인 검사가 없어서 dns 쿠키만으로 조회·변조·삭제가 됐다.
             // 프론트 호출부는 pages/manager/settings/payment-modules/** 뿐이다(관리자 전용).
-            if (!decode_user || decode_user?.level < 40) {
+            // 결제모듈 관리는 본사 개발자(레벨 50)만 — 화면 메뉴도 레벨 50 에게만 보인다(isDeveloper).
+            // 예전엔 레벨 40(몰 관리자)도 API 로 자기 몰 결제모듈을 만들고 고칠 수 있어,
+            // 몰 관리자 계정만으로 주문서에 엉뚱한 결제수단(PG 키)을 넣을 수 있었다(2026-12-13 실제 발생).
+            if (!decode_user || decode_user?.level < 50) {
                 return lowLevelException(req, res);
             }
             const { } = req.query;
@@ -49,7 +52,10 @@ const paymentModuleCtrl = {
             // 결제모듈 행에는 PG 자격증명(pay_key·mid·tid)이 들어 있다.
             // 5개 메서드 전부 로그인 검사가 없어서 dns 쿠키만으로 조회·변조·삭제가 됐다.
             // 프론트 호출부는 pages/manager/settings/payment-modules/** 뿐이다(관리자 전용).
-            if (!decode_user || decode_user?.level < 40) {
+            // 결제모듈 관리는 본사 개발자(레벨 50)만 — 화면 메뉴도 레벨 50 에게만 보인다(isDeveloper).
+            // 예전엔 레벨 40(몰 관리자)도 API 로 자기 몰 결제모듈을 만들고 고칠 수 있어,
+            // 몰 관리자 계정만으로 주문서에 엉뚱한 결제수단(PG 키)을 넣을 수 있었다(2026-12-13 실제 발생).
+            if (!decode_user || decode_user?.level < 50) {
                 return lowLevelException(req, res);
             }
             const { id } = req.params;
@@ -75,7 +81,10 @@ const paymentModuleCtrl = {
             // 결제모듈 행에는 PG 자격증명(pay_key·mid·tid)이 들어 있다.
             // 5개 메서드 전부 로그인 검사가 없어서 dns 쿠키만으로 조회·변조·삭제가 됐다.
             // 프론트 호출부는 pages/manager/settings/payment-modules/** 뿐이다(관리자 전용).
-            if (!decode_user || decode_user?.level < 40) {
+            // 결제모듈 관리는 본사 개발자(레벨 50)만 — 화면 메뉴도 레벨 50 에게만 보인다(isDeveloper).
+            // 예전엔 레벨 40(몰 관리자)도 API 로 자기 몰 결제모듈을 만들고 고칠 수 있어,
+            // 몰 관리자 계정만으로 주문서에 엉뚱한 결제수단(PG 키)을 넣을 수 있었다(2026-12-13 실제 발생).
+            if (!decode_user || decode_user?.level < 50) {
                 return lowLevelException(req, res);
             }
             const {
@@ -124,7 +133,10 @@ const paymentModuleCtrl = {
             // 결제모듈 행에는 PG 자격증명(pay_key·mid·tid)이 들어 있다.
             // 5개 메서드 전부 로그인 검사가 없어서 dns 쿠키만으로 조회·변조·삭제가 됐다.
             // 프론트 호출부는 pages/manager/settings/payment-modules/** 뿐이다(관리자 전용).
-            if (!decode_user || decode_user?.level < 40) {
+            // 결제모듈 관리는 본사 개발자(레벨 50)만 — 화면 메뉴도 레벨 50 에게만 보인다(isDeveloper).
+            // 예전엔 레벨 40(몰 관리자)도 API 로 자기 몰 결제모듈을 만들고 고칠 수 있어,
+            // 몰 관리자 계정만으로 주문서에 엉뚱한 결제수단(PG 키)을 넣을 수 있었다(2026-12-13 실제 발생).
+            if (!decode_user || decode_user?.level < 50) {
                 return lowLevelException(req, res);
             }
             const {
@@ -170,7 +182,10 @@ const paymentModuleCtrl = {
             // 결제모듈 행에는 PG 자격증명(pay_key·mid·tid)이 들어 있다.
             // 5개 메서드 전부 로그인 검사가 없어서 dns 쿠키만으로 조회·변조·삭제가 됐다.
             // 프론트 호출부는 pages/manager/settings/payment-modules/** 뿐이다(관리자 전용).
-            if (!decode_user || decode_user?.level < 40) {
+            // 결제모듈 관리는 본사 개발자(레벨 50)만 — 화면 메뉴도 레벨 50 에게만 보인다(isDeveloper).
+            // 예전엔 레벨 40(몰 관리자)도 API 로 자기 몰 결제모듈을 만들고 고칠 수 있어,
+            // 몰 관리자 계정만으로 주문서에 엉뚱한 결제수단(PG 키)을 넣을 수 있었다(2026-12-13 실제 발생).
+            if (!decode_user || decode_user?.level < 50) {
                 return lowLevelException(req, res);
             }
             const { id } = req.params;
