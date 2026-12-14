@@ -53,12 +53,11 @@ export const 새주문템플릿 = [
     '',
     '- 상품: #{상품명}',
     '- 결제금액: #{결제금액}원',
+    '- 관리자 화면: https://#{관리자주소}',
     '',
     '※ 새 주문 알림을 신청하신 가맹점께 보내는 안내입니다.',
 ].join('\n');
 export const 새주문제목 = '새 주문 알림';
-// 웹링크 단추 — 이름엔 변수를 못 쓴다(카카오 심사 가이드). 주소는 몰마다 달라 변수로 둔다(https:// 는 고정).
-export const 새주문단추 = { name: '주문 확인하기', 링크: 'https://#{관리자주소}' };
 // 그 몰 관리자 화면(/manager — 로그인 안 돼 있으면 로그인 화면이 먼저 뜬다). 몰 주소(brands.dns)가 이상하면 샵고 첫 화면으로.
 export const 관리자주소 = (dns) => {
     const d = String(dns ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
@@ -100,7 +99,7 @@ export const 토큰받기 = async (새로 = false) => {
 
 // 받는 사람 여럿에게 같은 글 — 보내자는 receiver_1…500 로 한 번에 받는다.
 // 반환 { ok, code, message }. 던지지 않는다.
-export const 알림톡보내기 = async ({ 받는번호 = [], 글, 단추링크 = null, 제목 = 새주문제목, 템플릿코드 = process.env.BONAEJA_ALIM_TPL_NEW_ORDER }) => {
+export const 알림톡보내기 = async ({ 받는번호 = [], 글, 제목 = 새주문제목, 템플릿코드 = process.env.BONAEJA_ALIM_TPL_NEW_ORDER }) => {
     const 준비 = 알림톡준비상태();
     if (!준비.ready) return { ok: false, code: null, message: `준비 안 됨: ${준비.missing.join(', ')}` };
     if (!받는번호.length) return { ok: false, code: null, message: '받을 번호가 없습니다.' };
@@ -109,11 +108,8 @@ export const 알림톡보내기 = async ({ 받는번호 = [], 글, 단추링크 
         const 본문 = {
             ...인증(), token, senderkey: process.env.BONAEJA_ALIM_SENDER_KEY, tpl_code: 템플릿코드, sender: 휴대폰정리(process.env.BONAEJA_ALIM_SENDER),
         };
-        // 단추는 템플릿에 등록한 것과 이름·종류가 같아야 한다. 링크는 변수를 채운 실제 주소.
-        const 단추 = 단추링크 ? JSON.stringify({ button: [{ name: 새주문단추.name, linkType: 'WL', linkMo: 단추링크, linkPc: 단추링크 }] }) : null;
         받는번호.forEach((n, i) => {
             본문[`receiver_${i + 1}`] = n; 본문[`subject_${i + 1}`] = 제목; 본문[`msg_${i + 1}`] = 글;
-            if (단추) 본문[`button_${i + 1}`] = 단추;
         });
         const { data } = await axios.post(`${기본주소()}/api/alimtalk/v1/send`, 폼(본문), { timeout: 기다림 });
         return { ok: Number(data?.code) === 100, code: Number(data?.code), message: String(data?.message ?? '').slice(0, 250) };
@@ -152,7 +148,7 @@ const 기록마침 = async (id, 결과) => {
 
 // 새 주문 알림 글 만들기 — 읽기만 한다(검사·미리보기에서도 쓴다).
 // 묶음이면 묶음 전체가 한 결제다: 상품명 뒤에 (배송지 N곳), 금액은 합계, 기록 열쇠는 묶음 번호(G).
-// 반환 { ref, 글, 단추링크, 첫주문id } 또는 { 안함: 'not_paid' }.
+// 반환 { ref, 글, 첫주문id } 또는 { 안함: 'not_paid' }.
 export const 새주문글만들기 = async (trx) => {
     const 줄 = trx.pay_group ? await 묶음주문들(trx) : [trx];
     const 첫줄 = 줄[0] ?? trx;
@@ -164,9 +160,9 @@ export const 새주문글만들기 = async (trx) => {
         쇼핑몰명: brand?.name || '쇼핑몰',
         상품명: `${첫줄.item_name || '상품'}${줄.length > 1 ? ` (배송지 ${줄.length}곳)` : ''}`,
         결제금액: 금액글(trx.pay_group ? 묶음금액(줄) : trx.amount),
+        관리자주소: 관리자주소(brand?.dns),
     });
-    const 단추링크 = 템플릿채우기(새주문단추.링크, { 관리자주소: 관리자주소(brand?.dns) });
-    return { ref, 글, 단추링크, 첫주문id: 첫줄.id };
+    return { ref, 글, 첫주문id: 첫줄.id };
 };
 export const 주문읽기 = async (trans_id) => {
     const [[trx]] = await readPool.query(
@@ -184,11 +180,11 @@ export const 새주문알림 = async (trans_id) => {
         if (!설정.new_order_on || !설정.phones.length) return 'off';
         const 만든것 = await 새주문글만들기(trx);
         if (만든것.안함) return 만든것.안함;
-        const { ref, 글, 단추링크 } = 만든것;
+        const { ref, 글 } = 만든것;
 
         const id = await 기록잡기({ brand_id: trx.brand_id, kind: 'new_order', ref, trans_id: 만든것.첫주문id, 받는번호: 설정.phones, 글 });
         if (!id) return 'duplicate';
-        const 결과 = await 알림톡보내기({ 받는번호: 설정.phones, 글, 단추링크 });
+        const 결과 = await 알림톡보내기({ 받는번호: 설정.phones, 글 });
         await 기록마침(id, 결과);
         if (!결과.ok) logger.error(`[알림톡] 새 주문 알림 실패 brand=${trx.brand_id} ref=${ref}: ${결과.code ?? ''} ${결과.message}`);
         return 결과.ok ? 'sent' : 'failed';
@@ -212,10 +208,9 @@ export const 시험알림 = async ({ brand_id, created_by }) => {
     const 설정 = await 설정읽기(brand_id);
     if (!설정.phones.length) return { ok: false, message: '받을 번호를 먼저 넣어 주세요.' };
     const [[brand]] = await readPool.query(`SELECT name, dns FROM brands WHERE id=?`, [brand_id]);
-    const 글 = 템플릿채우기(새주문템플릿, { 쇼핑몰명: brand?.name || '쇼핑몰', 상품명: '시험 발송', 결제금액: '0' });
-    const 단추링크 = 템플릿채우기(새주문단추.링크, { 관리자주소: 관리자주소(brand?.dns) });
+    const 글 = 템플릿채우기(새주문템플릿, { 쇼핑몰명: brand?.name || '쇼핑몰', 상품명: '시험 발송', 결제금액: '0', 관리자주소: 관리자주소(brand?.dns) });
     const id = await 기록잡기({ brand_id, kind: 'test', ref: `test-${Date.now()}`, 받는번호: 설정.phones, 글, created_by });
-    const 결과 = await 알림톡보내기({ 받는번호: 설정.phones, 글, 단추링크 });
+    const 결과 = await 알림톡보내기({ 받는번호: 설정.phones, 글 });
     if (id) await 기록마침(id, 결과);
     return { ok: 결과.ok, message: 결과.ok ? `${설정.phones.length}개 번호로 보냈습니다.` : `보내지 못했습니다. ${결과.code ?? ''} ${결과.message}`.trim() };
 };
