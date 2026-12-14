@@ -1,0 +1,2 @@
+# /etc/cron.d/update-kr-ip — 매주 월요일 04:17(서버 시각) 국내 IP 대역표 갱신
+17 4 * * 1 root /usr/bin/python3 /usr/local/bin/update-kr-ip.py >> /var/log/update-kr-ip.log 2>&1

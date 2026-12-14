@@ -5,6 +5,7 @@ import { createHashedPassword, checkLevel, makeUserToken, makeDnsToken, response
 import { encForSave, decRow, decRows, blindIndex } from "../utils.js/pii.js";
 import { isShopgoBrand } from "../utils.js/is-shopgo.js";
 import { 탈퇴막는주문, 남은적립금, 막힘안내 } from "../utils.js/resign-guard.js";
+import { 해외관리자막힘, 해외관리자문구, 관리자레벨 } from "../utils.js/kr-guard.js";
 import {
     isValidSecurityQuestionId,
     normalizeAnswer,
@@ -177,6 +178,11 @@ const authCtrl = {
                 agent = agent[0][0]
             }
 
+            // 해외 IP 의 관리자 로그인은 비밀번호 확인 전에 막는다(해외에서 관리자 비밀번호를 맞혀 보는 것도 막힌다).
+            // 관리자 화면 로그인은 계정이 없어도 같은 문구 — 손님 화면 로그인은 관리자 계정일 때만.
+            if (해외관리자막힘(req, is_manager ? 관리자레벨 : user?.level)) {
+                return response(req, res, -100, 해외관리자문구, {})
+            }
             if (!user || (is_manager && user.level <= 0)) {
                 return response(req, res, -100, "가입되지 않은 회원입니다.", {})
             }
@@ -653,7 +659,7 @@ const authCtrl = {
             let data = {};
             if (find_user_name) {
                 let users = await readPool.query(`SELECT * FROM users WHERE (phone_num=? OR phone_idx=?) AND brand_id=? AND status=0 `, [send_log?.phone_num, blindIndex(send_log?.phone_num), decode_dns?.id]);
-                users = users[0];
+                users = users[0].filter((u) => !해외관리자막힘(req, u?.level)); // 해외 IP 에는 관리자 계정 빼고
                 decRows('users', users); // 읽기 복호화
                 stripUserSecretsList(users); // ⚠ 자격증명(user_pw/user_salt/otp_token)·보안질문 해시/솔트는 클라이언트로 내보내지 않는다
                 data['users'] = users;
@@ -661,6 +667,9 @@ const authCtrl = {
             if (find_password) {
                 let user = await readPool.query(`SELECT * FROM users WHERE (phone_num=? OR phone_idx=?) AND user_name=? AND brand_id=? AND status=0 `, [send_log?.phone_num, blindIndex(send_log?.phone_num), user_name, decode_dns?.id]);
                 user = user[0][0];
+                if (user && 해외관리자막힘(req, user?.level)) {
+                    return response(req, res, -100, 해외관리자문구, {})
+                }
                 decRow('users', user); // 읽기 복호화
                 stripUserSecrets(user); // ⚠ 자격증명(user_pw/user_salt/otp_token)·보안질문 해시/솔트는 클라이언트로 내보내지 않는다
                 if (user?.status == 1) {
@@ -702,7 +711,7 @@ const authCtrl = {
             }
             // 이름·전화 모두 dual leg: 평문(백필 전 행) OR blind-index(암호화된 행).
             // blindIndex 는 공백/하이픈을 제거하므로 010-1234-5678 과 01012345678 이 같이 잡힌다.
-            let users = await readPool.query(`SELECT user_name FROM users WHERE (name=? OR name_idx=?) AND (phone_num=? OR phone_idx=?) AND brand_id=? AND status=0 AND is_delete=0 ORDER BY id ASC LIMIT 20`, [
+            let users = await readPool.query(`SELECT user_name, level FROM users WHERE (name=? OR name_idx=?) AND (phone_num=? OR phone_idx=?) AND brand_id=? AND status=0 AND is_delete=0 ORDER BY id ASC LIMIT 20`, [
                 name,
                 blindIndex(name),
                 phone_num,
@@ -711,7 +720,8 @@ const authCtrl = {
             ]);
             // 아이디 일부 마스킹. 이름+휴대폰만 알면 조회되는 흐름이라(문자 인증이 없다)
             // 지인이 남의 로그인 아이디를 그대로 알아내는 것을 막는다. 본인은 앞자리로 식별 가능.
-            users = users[0].map((item) => ({ user_name: maskUserName(item?.user_name) })); // 그 외 컬럼(PII·해시)은 반환 금지
+            // 해외 IP 에는 관리자 계정 아이디를 알려 주지 않는다(없는 것처럼).
+            users = users[0].filter((item) => !해외관리자막힘(req, item?.level)).map((item) => ({ user_name: maskUserName(item?.user_name) })); // 그 외 컬럼(PII·해시)은 반환 금지
             if (users.length <= 0) {
                 return response(req, res, -100, SECURITY_GENERIC_NOT_FOUND, false)
             }
@@ -741,14 +751,15 @@ const authCtrl = {
                 return response(req, res, -100, "아이디와 이름을 모두 입력해 주세요.", false)
             }
             // 잠금 판정은 반드시 DB NOW() 기준(노드↔DB 시간대 어긋남 방지).
-            let rows = await readPool.query(`SELECT security_question_id, (security_locked_until IS NOT NULL AND security_locked_until > NOW()) AS is_locked, TIMESTAMPDIFF(SECOND, NOW(), security_locked_until) AS lock_left_sec FROM users WHERE user_name=? AND (name=? OR name_idx=?) AND brand_id=? AND status=0 AND is_delete=0 LIMIT 1`, [
+            let rows = await readPool.query(`SELECT security_question_id, level, (security_locked_until IS NOT NULL AND security_locked_until > NOW()) AS is_locked, TIMESTAMPDIFF(SECOND, NOW(), security_locked_until) AS lock_left_sec FROM users WHERE user_name=? AND (name=? OR name_idx=?) AND brand_id=? AND status=0 AND is_delete=0 LIMIT 1`, [
                 user_name,
                 name,
                 blindIndex(name),
                 decode_dns?.id,
             ]);
             let row = rows[0][0];
-            if (!row || !(row?.security_question_id > 0)) {
+            // 해외 IP 에서 관리자 계정은 질문이 없는 것처럼
+            if (!row || !(row?.security_question_id > 0) || 해외관리자막힘(req, row?.level)) {
                 return response(req, res, -100, SECURITY_GENERIC_NO_QUESTION, false)
             }
             if (Number(row?.is_locked) === 1) {
@@ -786,14 +797,14 @@ const authCtrl = {
             if (new_password.length > 100) {
                 return response(req, res, -100, "비밀번호는 100자 이하로 입력해 주세요.", false)
             }
-            let rows = await readPool.query(`SELECT id, security_answer_hash, security_answer_salt, security_fail_count, (security_locked_until IS NOT NULL AND security_locked_until > NOW()) AS is_locked, TIMESTAMPDIFF(SECOND, NOW(), security_locked_until) AS lock_left_sec FROM users WHERE user_name=? AND (name=? OR name_idx=?) AND brand_id=? AND status=0 AND is_delete=0 LIMIT 1`, [
+            let rows = await readPool.query(`SELECT id, level, security_answer_hash, security_answer_salt, security_fail_count, (security_locked_until IS NOT NULL AND security_locked_until > NOW()) AS is_locked, TIMESTAMPDIFF(SECOND, NOW(), security_locked_until) AS lock_left_sec FROM users WHERE user_name=? AND (name=? OR name_idx=?) AND brand_id=? AND status=0 AND is_delete=0 LIMIT 1`, [
                 user_name,
                 name,
                 blindIndex(name),
                 decode_dns?.id,
             ]);
             let user = rows[0][0];
-            if (!user || !user?.security_answer_hash || !user?.security_answer_salt) {
+            if (!user || !user?.security_answer_hash || !user?.security_answer_salt || 해외관리자막힘(req, user?.level)) {
                 // 존재하지 않는 계정 / 보안질문 미설정 계정 — 동일 메시지
                 return response(req, res, -100, SECURITY_GENERIC_NO_QUESTION, false)
             }
@@ -851,6 +862,9 @@ const authCtrl = {
             // TypeError 로 죽는다(→ 500 "서버 에러 발생"). 두 경우 모두 명시적으로 먼저 걸러낸다.
             if (!user) {
                 return response(req, res, -100, "일치하는 회원 정보를 찾을 수 없습니다.", false)
+            }
+            if (해외관리자막힘(req, user?.level)) {
+                return response(req, res, -100, 해외관리자문구, false)
             }
             if (decode_user?.id == user?.id) {//개인정보 변경일때
                 if (!password) {
