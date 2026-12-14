@@ -318,6 +318,16 @@ const brandCtrl = {
       for (const k of JSON_COLS) {
         if (req.body[k] !== undefined) obj[k] = JSON.stringify(req.body[k]);
       }
+      // 몰 주소(dns)는 본사(레벨 50)만 바꾼다. 몰 관리자가 자기 몰 주소를 다른 몰 주소로 바꾸면
+      // 그 주소로 들어온 손님이 엉뚱한 몰(결제모듈)로 가게 된다. 주소가 그대로면 지나간다(설정 화면은 전체를 다시 보낸다).
+      if (obj.dns !== undefined) {
+        const [[지금몰]] = await readPool.query(`SELECT dns FROM ${table_name} WHERE id=?`, [id]);
+        if (String(obj.dns ?? '') !== String(지금몰?.dns ?? '')) {
+          if (Number(decode_user?.level) < 50) return lowLevelException(req, res);
+          const [[겹침]] = await readPool.query(`SELECT id FROM ${table_name} WHERE (dns=? OR admin_dns=?) AND id<>? AND is_delete=0 LIMIT 1`, [obj.dns, obj.dns, id]);
+          if (겹침) return response(req, res, -100, '이미 다른 몰이 쓰는 주소입니다.', false);
+        }
+      }
       // 배송비 정책에 말도 안 되는 값이 들어가지 않게 한다.
       //
       // [왜] setting_obj 는 JSON 컬럼이라 **DB 가 아무것도 안 막는다.**

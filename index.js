@@ -13,6 +13,7 @@ import http from 'http';
 import https from 'https';
 import scheduleIndex from "./utils.js/schedules/index.js";
 import upload, { sanitizeSvgMiddleware } from "./config/multerConfig.js";
+import multer from "multer";
 import { imageFieldList, checkLevel, checkDns, lowLevelException } from "./utils.js/util.js";
 import logger from "./utils.js/winston/index.js";
 import { fileURLToPath } from 'url';
@@ -155,7 +156,15 @@ app.use('/api', (req, res, next) => {
   }
   return next();
 });
-app.use('/api', upload.fields(imageFieldList), sanitizeSvgMiddleware, routes);
+// 파일을 서버 디스크(files/)에 저장하는 건 관리자(레벨 10 이상) 로그인 요청만.
+// 화면은 글만 보내는 저장도 multipart 로 보내므로 multer 는 늘 거치되, 그 밖의 요청은 글 칸만 읽고 파일은 버린다.
+// (2026-11-30·12-04 외부 공격 도구가 로그인 없이 웹셸·SVG 우회 시험 파일을 올렸다. 8월 이후 정상 저장은 0건 — 이미지는 Cloudinary.)
+const 글칸만 = multer({ storage: multer.memoryStorage(), fileFilter: (req, file, cb) => cb(null, false) }).fields(imageFieldList);
+const 파일받기 = (req, res, next) => {
+  const 사용자 = checkLevel(req.cookies?.token, 10);
+  return (사용자 ? upload.fields(imageFieldList) : 글칸만)(req, res, next);
+};
+app.use('/api', 파일받기, sanitizeSvgMiddleware, routes);
 
 app.get('/', (req, res) => {
   console.log("back-end initialized")
