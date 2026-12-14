@@ -107,8 +107,9 @@ export const getArfighterItems = async () => {
 
         const API_URL = process.env.BACK_URL;
         const account = {
-            user_name: 'masterpurple',
-            user_pw: 'qjfwk100djr!',
+            // 계정 정보는 코드에 두지 않는다(이 저장소가 공개였고, 여기 적힌 본사 비밀번호로 2026-11~12 침입이 있었다).
+            user_name: process.env.LEGACY_SYNC_USER_NAME,
+            user_pw: process.env.LEGACY_SYNC_USER_PW,
             is_manager: true
         };
 

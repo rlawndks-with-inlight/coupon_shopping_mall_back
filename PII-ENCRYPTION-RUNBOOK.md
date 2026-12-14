@@ -20,7 +20,7 @@
 
 ### 1) blind-index 컬럼 DDL — **코드 배포보다 먼저**
 ```
-mysql -h 211.45.163.83 -u inuk -p comagain_shop < migrations/2026-07-28_pii_blind_index.sql
+mysql -h <DB_HOST> -u <DB_USER> -p <DB_DATABASE> < migrations/2026-07-28_pii_blind_index.sql
 ```
 ⚠ 이 컬럼이 없는 채로 새 코드가 배포되면 `encForSave`가 `Unknown column 'phone_idx'` 로 **모든 회원/주문 저장 실패**.
 (`1681 Integer display width deprecated` 경고는 기존 정수컬럼 때문 — 무시)

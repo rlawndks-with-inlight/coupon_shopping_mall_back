@@ -659,6 +659,12 @@ async function 여러곳주문(req, res, ctx) {
   }
 }
 
+// 프록시(nginx) 한 단을 믿도록 설정돼 있어(trust proxy 1) req.ip 가 실제 접속 IP 다.
+const 요청IP = (req) => String(req?.ip ?? '').replace(/^::ffff:/, '');
+const 결과통지허용IP = (req) => {
+  const 허용 = String(process.env.PAY_RESULT_ALLOW_IPS ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+  return 허용.length > 0 && 허용.includes(요청IP(req));
+};
 const payCtrl = {
 
   ready: async (req, res, next) => {
@@ -1437,6 +1443,14 @@ const payCtrl = {
   result: async (req, res, next) => {
     //결제완료
     try {
+      // 예전 PG(페이베리 수기 등)가 서버끼리 부르던 결제완료·취소 통지다. 허용 IP 에서 온 것만 받는다.
+      // 2026-11-30 이후 이 경로를 부른 건 전부 외부 공격 도구였다 — 자기가 만든 결제모듈의 mid 를 넣어
+      // 시험 몰 주문(11570039)을 결제 없이 「결제완료」로 바꿨다. 최근 120일 정상 결제는 전부 포스페이(41)라 이 경로를 쓰지 않는다.
+      // 예전 PG 를 다시 붙이면 그 PG 의 통지 서버 IP 를 .env PAY_RESULT_ALLOW_IPS(쉼표 구분)에 넣는다. 비워 두면 전부 거절.
+      if (!결과통지허용IP(req)) {
+        logger.error(`[pays/result] 허용되지 않은 IP — 거부 (ip=${요청IP(req)})`);
+        return response(req, res, -100, "잘못된 접근입니다.", false);
+      }
 
       const decode_user = checkLevel(req.cookies.token, 0, res);
       const decode_dns = checkDns(req.cookies.dns);

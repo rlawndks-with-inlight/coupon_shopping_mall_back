@@ -8,6 +8,7 @@ import { logTrx, actorOf, listTrxLogs, 취소사유나누기, 취소사유바꾸
 import { 실제취소시각식, 요청대기주문, 부분취소주문, 주문목록식, 부분취소정보붙이기, 취소요청닫기 } from "../utils.js/cancel.js";
 import 'dotenv/config';
 import logger from "../utils.js/winston/index.js";
+import { 대량조회허용, 대량조회기록, 대량조회문구 } from "../utils.js/bulk-guard.js";
 import XLSX from 'xlsx';
 import fs from 'fs';
 import { readPool, writePool } from "../config/db-pool.js";
@@ -275,7 +276,12 @@ const transactionCtrl = {
                 }
                 조회조건 = { ...req.query, s_dt: undefined, e_dt: undefined };
             }
+            // 관리자 화면 조회는 계정별 하루 행 수 한도가 있다(utils.js/bulk-guard.js — 2026-12-03 주문 66만 건 반출).
+            if (!손님화면 && !(await 대량조회허용(decode_user, 'transactions'))) {
+                return response(req, res, -100, 대량조회문구, false);
+            }
             let data = await getSelectQueryList(sql, columns, 조회조건, [], params);
+            if (!손님화면) await 대량조회기록(decode_user, 'transactions', data?.content?.length);
             // 관리자 목록·엑셀의 「취소시간」. 시각은 취소 원장 행에 있어서 원주문 행은 원장에서 찾아 붙인다. 실패해도 목록은 뜨게 한다.
             if (!손님화면 && data?.content?.length > 0) {
                 try {

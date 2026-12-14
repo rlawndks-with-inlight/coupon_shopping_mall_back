@@ -1,10 +1,10 @@
 # 백엔드 AWS 이전 런북 — 최종 (api.shopgo.co.kr)
 
 > **확정 구성**: 만료된 백엔드를 **새 AWS EC2 하나**(공유 멀티테넌트 백엔드)로 이전.
-> 공개 도메인 **`api.shopgo.co.kr`** + nginx/certbot HTTPS. DB(211.45.163.83)·프론트(shopgo.co.kr, AWS 13.125.9.31)는 유지.
+> 공개 도메인 **`api.shopgo.co.kr`** + nginx/certbot HTTPS. DB(<DB_HOST>)·프론트(shopgo.co.kr, AWS 13.125.9.31)는 유지.
 
 ## 왜 공개 도메인인가 (결정 근거)
-- 백엔드는 **여러 브랜드가 공유**하는 API(DB `comagain_shop` 하나에 88개 브랜드).
+- 백엔드는 **여러 브랜드가 공유**하는 API(DB `<DB_DATABASE>` 하나에 88개 브랜드).
 - **외부 결제사가 백엔드로 인바운드 POST**: `POST /api/pay/payletter/callback`, `GET|POST /api/transactions/noti/`(끝 슬래시 필수) → 고정 공개 HTTPS URL 필수. 사설IP 불가.
 - 라이브 이미지는 대부분 클라우드(Naver Object Storage/Cloudinary/S3) → 백엔드 이전과 무관. **대규모 DB URL 치환 불필요.**
 
@@ -14,7 +14,7 @@
                           └─ proxy → node HTTP 127.0.0.1:8000 (pm2 cluster) + Redis
                                           │ 3306
                                           ▼
-                            211.45.163.83  MySQL comagain_shop (유지)
+                            <DB_HOST>  MySQL <DB_DATABASE> (유지)
 
 프론트들(shopgo.co.kr 등) ── BACK_URL=https://api.shopgo.co.kr ──▶ 위 백엔드
 ```
@@ -86,10 +86,10 @@ NODE_ENV=production              # development 아님 (secure 쿠키·스케줄�
 # SSL_ENABLED 넣지 않음           # nginx가 SSL 종료 → node는 HTTP 8000
 BACK_URL=https://api.shopgo.co.kr # 이미지/og/신규업로드 절대 URL 접두어
 ```
-DB 시크릿(`DB_HOST=211.45.163.83` 등)은 기존값 유지.
+DB 시크릿(`DB_HOST=<DB_HOST>` 등)은 기존값 유지.
 ```bash
 curl -s https://checkip.amazonaws.com   # = Elastic IP → cafe24 DB 허용목록에 등록
-mysql -h 211.45.163.83 -u inuk -p comagain_shop -e "SELECT 1;"   # 접속 확인
+mysql -h <DB_HOST> -u <DB_USER> -p <DB_DATABASE> -e "SELECT 1;"   # 접속 확인
 ```
 
 ## 6. 기동 (pm2)
@@ -162,5 +162,5 @@ cd <프론트경로> && npm run build && pm2 restart front
 - **NODE_ENV=production 유지**(지우면 secure 쿠키 안 붙어 로그인 실패).
 - **SSL_ENABLED 넣지 말 것**(nginx가 SSL 종료하므로) — 넣으면 node가 letsencrypt 경로 읽다 크래시.
 - `BACK_URL` 비우지 말 것 — `arfighter` 스케줄 연동이 이 값을 씀.
-- DB read/write 풀 같은 IP(211.45.163.83) — 화이트리스트 1개면 충분.
+- DB read/write 풀 같은 IP(<DB_HOST>) — 화이트리스트 1개면 충분.
 - 잔존 정리(선택): 죽은 `api.asapmall.kr` ~340행 + `product_description` 임베드 `cafe24` 92행은 필요 시 일괄 UPDATE. shopgo 라이브 영향 적음.

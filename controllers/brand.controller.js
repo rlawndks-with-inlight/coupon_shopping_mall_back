@@ -11,6 +11,7 @@ import { seedDefaultBoards } from "../utils.js/seed-boards.js";
 import {
   checkDns,
   checkLevel,
+  공개용브랜드,
   createHashedPassword,
   lowLevelException,
   response,
@@ -46,6 +47,10 @@ const brandCtrl = {
         params.push(decode_dns?.id ?? 0);
       }
       let data = await getSelectQueryList(sql, columns, req.query, [], params);
+      // 목록 화면은 이름·주소·사업자 정보만 쓴다. 문자 발송 키·주민등록번호·관리 메모는 빼고 준다
+      // (본사 몰 관리자 레벨 40 도 이 목록을 본다. 2026-11-30 외부 도구가 전 가맹점 목록을 받아 갔다).
+      // 한 몰을 고칠 때는 GET /brands/:id 가 원본을 준다.
+      if (Array.isArray(data?.content)) data.content = data.content.map(공개용브랜드);
       /*
       let setting_list = await axios.get(`${process.env.SETTING_SITEMAP_URL}/api/setting-check-list`);
       setting_list = setting_list?.data?.data

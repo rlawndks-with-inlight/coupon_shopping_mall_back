@@ -4,6 +4,7 @@ import { deleteQuery, getSelectQueryList, insertQuery, selectQuerySimple, update
 import { canWriteBrand, checkDns, checkLevel, loadOwnedRow, createHashedPassword, isItemBrandIdSameDnsId, isTruthyFlag, lowLevelException, makeObjByList, makeUserChildrenList, makeTree, resolveWriteBrandId, response, settingFiles, 서버오류문구 } from "../utils.js/util.js";
 import 'dotenv/config';
 import logger from "../utils.js/winston/index.js";
+import { 대량조회허용, 대량조회기록, 대량조회문구 } from "../utils.js/bulk-guard.js";
 import { readPool, writePool } from "../config/db-pool.js";
 import { encForSave, decRow, decRows, decListContent } from "../utils.js/pii.js";
 import { stripUserSecrets, stripUserSecretsList } from "../utils.js/security-question.js";
@@ -67,7 +68,12 @@ const userCtrl = {
 
             //console.log(sql)
 
+            // 회원 목록도 계정별 하루 행 수 한도(utils.js/bulk-guard.js).
+            if (!(await 대량조회허용(decode_user, 'users'))) {
+                return response(req, res, -100, 대량조회문구, false);
+            }
             let data = await getSelectQueryList(sql, columns, req.query, [], params);
+            await 대량조회기록(decode_user, 'users', data?.content?.length);
 
             decListContent('users', data); // 읽기 복호화(실명·전화)
             stripUserSecretsList(data?.content); // ⚠ users.* 이므로 자격증명(user_pw/user_salt/otp_token)·보안질문 해시/솔트 제거 후 반환

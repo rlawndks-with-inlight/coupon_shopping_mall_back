@@ -11,7 +11,7 @@
 -- ⚠ 공유 DB(transactions는 전 프로젝트 공용). 다만 NULL 허용 추가 컬럼이라
 --   기존 행·다른 프로젝트 insert에는 무해(안 보내면 NULL).
 -- 실행 전 백업 권장:
---   mysqldump -h 211.45.163.83 -u inuk -p comagain_shop transactions > transactions_backup_20260728.sql
+--   mysqldump -h <DB_HOST> -u inuk -p comagain_shop transactions > transactions_backup_20260728.sql
 -- ============================================================================
 
 ALTER TABLE transactions
