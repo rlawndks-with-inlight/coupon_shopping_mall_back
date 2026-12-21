@@ -6,6 +6,7 @@ import { canWriteBrand, checkDns, checkLevel, isItemBrandIdSameDnsId, loadOwnedR
 import { 일괄판정, 택배사목록, 최대줄 } from "../utils.js/invoice-bulk.js";
 import { logTrx, actorOf, listTrxLogs, 취소사유나누기, 취소사유바꾸기 } from "../utils.js/trx-log.js";
 import { 실제취소시각식, 요청대기주문, 부분취소주문, 주문목록식, 부분취소정보붙이기, 취소요청닫기 } from "../utils.js/cancel.js";
+import { 처리대기건수 } from "../utils.js/order-counts.js";
 import 'dotenv/config';
 import logger from "../utils.js/winston/index.js";
 import { 대량조회허용, 대량조회기록, 대량조회문구 } from "../utils.js/bulk-guard.js";
@@ -87,20 +88,14 @@ const transactionCtrl = {
     // 관리자 왼쪽 메뉴 「결제완료」「취소요청」 옆 건수(해담수산 요청 2026-11-23).
     //   그 상태에 남아 있는 주문 수다 — 다른 상태로 옮기면 줄어든다. 조건은 목록의 그 메뉴와 같다
     //   (기간·검색 없이 연 목록의 「전체 n건」 과 같은 수). 화면이 1분마다 부르므로 COUNT 두 번만 한다.
+    //   세는 식은 utils.js/order-counts.js 한 곳 — 새 주문 알림톡의 건수도 같은 식을 쓴다(2026-12-15).
     menuCounts: async (req, res, next) => {
         try {
             const decode_user = checkLevel(req.cookies?.token, 10);
             const decode_dns = checkDns(req.cookies.dns);
             if (!decode_user || !decode_dns) return lowLevelException(req, res);
-            const 범위 = 주문범위(decode_user, decode_dns);
-            const 살아있는 = ` FROM ${table_name} WHERE ${범위.sql} AND ${table_name}.is_cancel=0 AND ${table_name}.is_cancel_trans=0 AND ${table_name}.is_delete=0 `;
-            // 「취소요청」 메뉴는 일부 상품만 요청한 주문(상태는 결제완료 그대로)도 넣는다 — 목록의 cancel_status=1 과 같게
-            const 대기식 = 주문목록식(await 요청대기주문(decode_dns?.id), table_name);
-            const [[[결제완료]], [[취소요청]]] = await Promise.all([
-                readPool.query(`SELECT COUNT(*) AS n ${살아있는} AND ${table_name}.trx_status=5`, 범위.params),
-                readPool.query(`SELECT COUNT(*) AS n ${살아있는} AND (${table_name}.trx_status=1${대기식 ? ` OR ${대기식}` : ''})`, 범위.params),
-            ]);
-            return response(req, res, 100, "success", { paid: Number(결제완료?.n) || 0, cancel_request: Number(취소요청?.n) || 0 });
+            const 건수 = await 처리대기건수(decode_dns?.id, 주문범위(decode_user, decode_dns));
+            return response(req, res, 100, "success", 건수);
         } catch (err) {
             logger.error(errText(err));
             return response(req, res, -200, 서버오류문구(err), false);
