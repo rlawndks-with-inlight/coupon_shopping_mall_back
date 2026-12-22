@@ -34,6 +34,8 @@ const mailShell = (inner) => `
     </td></tr>
   </table>`;
 const mailRow = (k, v) => `<tr><td style="padding:11px 18px 11px 20px;color:#9a9aa2;white-space:nowrap;vertical-align:top;font-size:13px;border-bottom:1px solid #f0f0f0;width:120px">${k}</td><td style="padding:11px 20px 11px 0;color:#222;font-weight:600;font-size:13px;border-bottom:1px solid #f0f0f0;word-break:break-all">${v || '-'}</td></tr>`;
+// 신청자가 적은 글을 메일 HTML 에 그대로 넣지 않게(업종 칸부터 적용).
+const 글로 = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const mailBox = (rows) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fafafa;border:1px solid #eee;border-radius:10px;border-collapse:separate">${rows}</table>`;
 
 // 운영사(마스터) 수신용 — 새 신청 알림
@@ -44,6 +46,7 @@ const buildApplicationMailHtml = (obj) => mailShell(`
     mailRow('사업자명', `<b>${obj.business_name}</b>`) +
     mailRow('사업자번호', obj.business_number) +
     mailRow('통신판매업신고번호', obj.mail_order_number) +
+    mailRow('업종', 글로(obj.business_type)) +
     mailRow('대표자', `${obj.ceo_name} / ${obj.ceo_phone} / ${obj.ceo_email || '-'}`) +
     mailRow('담당자', `${obj.manager_name} / ${obj.manager_phone} / ${obj.manager_email || '-'}`) +
     mailRow('고객센터', obj.cs_phone) +
@@ -66,6 +69,7 @@ const buildApplicantReceiptHtml = (obj, shopUrl) => mailShell(`
     mailRow('사업자명', `<b>${obj.business_name}</b>`) +
     mailRow('사업자번호', obj.business_number) +
     mailRow('통신판매업신고번호', obj.mail_order_number) +
+    mailRow('업종', 글로(obj.business_type)) +
     mailRow('대표자', `${obj.ceo_name} / ${obj.ceo_phone}`) +
     mailRow('담당자', `${obj.manager_name} / ${obj.manager_phone}`) +
     mailRow('고객센터', obj.cs_phone) +
@@ -403,6 +407,7 @@ const merchantApplicationCtrl = {
                 business_name,
                 business_number,
                 mail_order_number,
+                business_type,
                 ceo_name,
                 ceo_phone,
                 ceo_email,
@@ -463,6 +468,7 @@ const merchantApplicationCtrl = {
                 business_name,
                 business_number: bizNo,
                 mail_order_number: mail_order_number || '',
+                business_type: Array.from(String(business_type || '').trim()).slice(0, 60).join(''),
                 ceo_name,
                 ceo_phone,
                 ceo_email: ceo_email || '',

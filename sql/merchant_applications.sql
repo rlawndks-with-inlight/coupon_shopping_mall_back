@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS merchant_applications (
     business_name VARCHAR(120) NOT NULL,
     business_number VARCHAR(20) NOT NULL,
     mail_order_number VARCHAR(120) DEFAULT '',
+    business_type VARCHAR(60) NOT NULL DEFAULT '',  -- 업종(2026-12-22, migrations/2026-12-22_application_business_type.sql)
 
     -- 대표자 정보
     ceo_name VARCHAR(60) NOT NULL,
