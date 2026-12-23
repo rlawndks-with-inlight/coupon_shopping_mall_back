@@ -756,6 +756,16 @@ export const getReqIp = (req) => {
     requestIp = requestIp.replaceAll('::ffff:', '');
     return requestIp;
 }
+// 손님의 IP — 요청 제한(index.js 손님IP)과 같은 방식.
+//   XFF 맨 왼쪽은 요청한 쪽이 헤더로 마음대로 넣을 수 있다(11/12 점검). 프론트 nginx 가 붙인 값은 오른쪽에서 두 번째라 바꿀 수 없다.
+//   그 값이 없으면 빈 글 — 프론트 서버 주소를 손님 주소로 쓰지 않게.
+const 내부IP = String(process.env.RATE_LIMIT_SKIP_IPS ?? '13.125.9.31,127.0.0.1,::1,::ffff:127.0.0.1')
+    .split(',').map((x) => x.trim()).filter(Boolean);
+export const 손님아이피 = (req) => {
+    if (!내부IP.includes(req?.ip)) return String(req?.ip ?? '').slice(0, 64);
+    const xff = String(req.headers?.['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    return String(xff.length >= 2 ? xff[xff.length - 2] : '').slice(0, 64);
+};
 
 // multipart/form-data 로 온 '불리언'을 제대로 해석한다.
 //

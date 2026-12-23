@@ -55,6 +55,10 @@ router
 router
     .route('/forspay/link/close')
     .post(payCtrl.forspayLinkClose);
+// 결제 링크를 문자로 (다시) 보내기 — 주문을 만들 때와 새 링크를 받을 때는 서버가 알아서 보낸다
+router
+    .route('/forspay/link/sms')
+    .post(payCtrl.forspayLinkSms);
 router
     .route('/:trx_type')
     .post(payCtrl.ready);

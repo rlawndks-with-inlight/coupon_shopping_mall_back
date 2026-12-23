@@ -221,6 +221,15 @@ export const 링크상태 = async (trx, { app_key, 정산, 강제 = false } = {}
     return { ...공통, state: 지금.cancel_reason === 'payment_failed' ? 'failed' : 'closed' };
 };
 
+// 문자로 (다시) 보내도 되는 링크인가 — 우리가 준 마지막 링크가 아직 열려 있을 때만. 포스페이에는 묻지 않는다(기다리는 화면이 계속 묻고 있다).
+//   반환: { issue, remain_sec } · 보내면 안 되면 null
+export const 보낼링크 = async (trx) => {
+    if (Number(trx?.trx_status) !== 0 || Number(trx?.is_cancel_trans) === 1) return null;
+    const 우리것 = (await 링크들(우리결제번호(trx))).filter((r) => !r.parent_link_id);
+    const 끝 = 우리것[우리것.length - 1];
+    return 끝 && 열린상태.includes(끝.status) && Number(끝.남은초) >= 60 ? { issue: 우리것.length, remain_sec: Number(끝.남은초) } : null;
+};
+
 // ── 닫기 · 다시 받기 ─────────────────────────────────────────────────────────
 // 열린 링크를 닫는다. 닫지 못했으면 새로 만들면 안 된다 — 링크 두 개가 살아 있으면 두 번 결제될 수 있다.
 //   반환: { ok: true } · { paid: true } · { ok: false, message }

@@ -4,6 +4,7 @@ import { getAvailability, FORSPAY_METHODS } from "./forspay.js";
 import { invalidateShopSettingCache } from "../cache.js";
 import logger from "../winston/index.js";
 import { getPayType } from "../util.js";
+import { 문자설정됨 } from "./link-sms.js";
 
 // 포스페이 계정이 지금 쓸 수 있는 결제 '대분류'(0 카드 · 1 계좌이체 · 3 간편결제 · 5 해외결제) 저장값.
 // shop.controller 가 주문서 결제수단을 거를 때 읽고, pay.controller 가 결제창 열기에 실패하면 다시 확인한다.
@@ -165,5 +166,6 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
             title: m.label,                                   // 접두어 없이 수단명만
             description: m.desc || '포스페이로 결제합니다.',   // 수단별 안내 문구
             pay_method: m.key,
+            ...(m.key === 'link' ? { sms: 문자설정됨() } : {}),   // 링크를 문자로도 보내 주는가(주문서가 번호 칸을 보일지)
         }));
 });

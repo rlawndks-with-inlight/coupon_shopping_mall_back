@@ -26,7 +26,8 @@ import { 추가배송비, 추가비줄 } from "../utils.js/island-fee.js";
 import { saveOrderFormValues, findMissingOrderFormField } from "../utils.js/order-form.js";
 import { checkStock, decreaseStock, restoreStock, findMissingRequiredOption, checkPurchaseLimit } from "../utils.js/product-options.js";
 import { applyCancelEffects, markCanceled, getCancelState, cancelLines, withCancelLock, 추가상품줄인가, 취소미리보기 } from "../utils.js/cancel.js";
-import { 링크준비됨, 링크만들기, 링크토큰, 링크토큰맞나, 링크찾기, 링크상태, 링크다시받기, 링크그만두기, 링크결제반영, 링크정기확인, 이주문의링크인가 } from "../utils.js/payments/forspay-link.js";
+import { 링크준비됨, 링크만들기, 링크토큰, 링크토큰맞나, 링크찾기, 링크상태, 링크다시받기, 보낼링크, 링크그만두기, 링크결제반영, 링크정기확인, 이주문의링크인가 } from "../utils.js/payments/forspay-link.js";
+import { 문자설정됨, 주소서명, 주소서명맞나, 링크문자보내기 } from '../utils.js/payments/link-sms.js';
 import { 결제대기정리 } from "../utils.js/schedules/cleanup-abandoned.js";
 import { 결제주문번호, 우리결제번호, 묶음주문들, 묶음금액, 묶음현금환불, 묶음주문번호, 묶음최대 } from "../utils.js/pay-group.js";
 import { logTrx, actorOf } from "../utils.js/trx-log.js";
@@ -622,7 +623,7 @@ async function 여러곳주문(req, res, ctx) {
     진단.method = fsMethod?.key ?? '(없음)'; 진단.pg_method_id = fsMethod?.pg_method_id ?? '-'; 진단.route = fsMethod?.route ?? '-';
     if (fsMethod?.pending) { await 정리(); return response(req, res, -100, '아직 준비 중인 결제수단입니다. 다른 방법으로 결제해 주세요.', false); }
     if (fsMethod?.key === 'link') {
-      const 링크 = await 링크결제시작({ creds, brand_id, trans_id: 만든[0], pay_ord: G, amount: 합계, item_name, buyer_name });
+      const 링크 = await 링크결제시작({ req, creds, brand_id, trans_ids: 만든, pay_ord: G, amount: 합계, item_name, buyer_name });
       if (!링크.ok) { await 정리(); return response(req, res, -100, 링크.message, false); }
       return response(req, res, 100, "success", { id: 만든[0], group_count: 만든.length, ...링크.data });
     }
@@ -1337,7 +1338,7 @@ const payCtrl = {
             const pay_ord = String(ord_num || `FS${trans_id}`).replace(/[^a-zA-Z0-9]/g, '').slice(0, 64);
             진단.ord_num = pay_ord;
             await updateQuery(table_name, { ord_num: pay_ord }, trans_id);   // 링크 기록과 같은 번호로 맞춘 뒤에 링크를 만든다
-            const 링크 = await 링크결제시작({ creds, brand_id, trans_id, pay_ord, amount, item_name, buyer_name });
+            const 링크 = await 링크결제시작({ req, creds, brand_id, trans_ids: [trans_id], pay_ord, amount, item_name, buyer_name });
             if (!링크.ok) return 결제실패응답(trans_id, req, res, -100, 링크.message, false);
             return response(req, res, 100, "success", { id: trans_id, ...링크.data });
           }
@@ -2181,9 +2182,12 @@ const payCtrl = {
     try {
       const { trx, 도구 } = await 링크주문읽기(req);
       if (!trx) return response(req, res, -100, '주문을 찾을 수 없습니다.', false);
-      const r = await 링크다시받기(trx, { ...도구, amount: 묶음금액(await 묶음주문들(trx)) });
+      const 주문들 = await 묶음주문들(trx);
+      const amount = 묶음금액(주문들);
+      const r = await 링크다시받기(trx, { ...도구, amount });
       if (r?.ok === false) return response(req, res, -100, r.message, false);
-      return response(req, res, 100, 'success', r);
+      const 문자 = r?.url ? await 링크문자({ req, brand_id: trx.brand_id, trans_ids: 주문들.map((t) => t.id), pay_ord: 우리결제번호(trx), 링크: r, amount, buyer_name: trx.buyer_name }) : {};
+      return response(req, res, 100, 'success', { ...r, ...문자 });
     } catch (err) {
       logger.error(errText(err));
       return response(req, res, -200, '새 링크를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.', false);
@@ -2201,6 +2205,23 @@ const payCtrl = {
     } catch (err) {
       logger.error(errText(err));
       return response(req, res, -200, '링크 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.', false);
+    }
+  },
+  // 결제 링크를 문자로 (다시) 보내기. 주소는 서버에 없어 화면이 돌려준다 — 우리가 이 주문에 만들어 준 주소일 때만 보낸다.
+  forspayLinkSms: async (req, res, next) => {
+    try {
+      const { trx } = await 링크주문읽기(req);
+      if (!trx) return response(req, res, -100, '주문을 찾을 수 없습니다.', false);
+      const pay_ord = 우리결제번호(trx), url = (req.body?.url ?? '').toString().slice(0, 500);
+      const 것 = await 보낼링크(trx);
+      if (!것 || !주소서명맞나(pay_ord, 것.issue, url, req.body?.sig)) return response(req, res, 100, 'success', { result: 'closed' });
+      const 주문들 = await 묶음주문들(trx);
+      const result = await 링크문자보내기({ req, brand_id: trx.brand_id, trans_ids: 주문들.map((t) => t.id), pay_ord, issue: 것.issue, url,
+        amount: 묶음금액(주문들), remain_sec: 것.remain_sec, buyer_name: trx.buyer_name, phone: (req.body?.phone ?? '').toString().slice(0, 30) });
+      return response(req, res, 100, 'success', { result });
+    } catch (err) {
+      logger.error(errText(err));
+      return response(req, res, 100, 'success', { result: 'failed' });
     }
   },
   forspayFailReason: async (req, res, next) => {
@@ -2305,7 +2326,7 @@ async function getForspayCreds(brand_id) {
 }
 
 // 링크결제 시작 — 주문은 이미 결제대기로 저장돼 있다. 실패하면 부르는 쪽이 주문을 정리한다.
-async function 링크결제시작({ creds, brand_id, trans_id, pay_ord, amount, item_name, buyer_name }) {
+async function 링크결제시작({ req, creds, brand_id, trans_ids, pay_ord, amount, item_name, buyer_name }) {
   if (!creds?.link_on || !(await 링크준비됨())) {
     logger.error(`[링크결제] 켜지 않은 몰의 요청 brand_id=${brand_id}`);
     return { ok: false, message: '이 쇼핑몰에서 사용할 수 없는 결제수단입니다.' };
@@ -2313,12 +2334,25 @@ async function 링크결제시작({ creds, brand_id, trans_id, pay_ord, amount, 
   if (!(Number(amount) > 0)) return { ok: false, message: 결제시작실패문구 };
   try {
     const 링크 = await 링크만들기({ app_key: creds.app_key, brand_id, pay_ord, amount, item_name, buyer_name });
-    return { ok: true, data: { checkout_mode: 'payment_link', pay_ord, link_url: 링크.url, link_remain_sec: 링크.remain_sec, link_issue: 링크.issue, link_token: 링크토큰(pay_ord) } };
+    const 문자 = await 링크문자({ req, brand_id, trans_ids, pay_ord, 링크, amount, buyer_name });
+    return { ok: true, data: { checkout_mode: 'payment_link', pay_ord, link_url: 링크.url, link_remain_sec: 링크.remain_sec, link_issue: 링크.issue, link_token: 링크토큰(pay_ord), ...문자 } };
   } catch (e) {
     // 951 = 키에 링크결제 권한이 없음 · 1000 = 포스페이에서 링크결제가 꺼져 있음
-    logger.error(`[링크결제] 링크 만들기 실패 brand_id=${brand_id} trans_id=${trans_id} amount=${amount} ${errText(e)}`);
+    logger.error(`[링크결제] 링크 만들기 실패 brand_id=${brand_id} trans_id=${trans_ids?.[0]} amount=${amount} ${errText(e)}`);
     return { ok: false, message: 결제시작실패문구 };
   }
+}
+
+// 새로 만든 링크를 손님이 적은 번호(link_phone)로 보내고 화면에 줄 것을 만든다. 번호가 없으면 보내지 않는다.
+//   link_sig = 나중에 「문자 다시 보내기」를 할 때 이 주소가 우리가 만든 것임을 보이는 값(link-sms.js 주소서명)
+//   link_sms = 보낸 결과. 문자가 안 가도 링크는 그대로 준다.
+async function 링크문자({ req, brand_id, trans_ids, pay_ord, 링크, amount, buyer_name }) {
+  if (!문자설정됨()) return {};
+  const phone = (req.body?.link_phone ?? '').toString().trim().slice(0, 30);
+  return {
+    link_sig: 주소서명(pay_ord, 링크.issue, 링크.url),
+    link_sms: phone ? await 링크문자보내기({ req, brand_id, trans_ids, pay_ord, issue: 링크.issue, url: 링크.url, amount, remain_sec: 링크.remain_sec, buyer_name, phone }) : '',
+  };
 }
 
 // 기다리는 화면의 요청에서 주문을 찾는다. token 이 틀리면 없는 주문과 똑같이 답한다.
