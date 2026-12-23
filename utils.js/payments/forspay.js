@@ -46,6 +46,11 @@ export const FORSPAY_METHODS = [
     { key: 'samsungpay',   label: '삼성페이',        desc: '삼성페이로 결제합니다.',                                pg_method_id: 3, route: null, pending: true },
     // 라인페이는 맨 뒤 — 이 배열 순서가 곧 주문서 결제수단 순서다(포스페이는 순서를 주지 않는다). 2026-10-14 사장님 요청.
     { key: 'linepay',      label: '라인페이',        desc: '라인페이로 간편하게 결제합니다.',                        pg_method_id: 5, foreign_method: 'linepay' },
+    // 링크결제 — 결제창을 바로 열지 않고 결제 주소를 손님에게 준다(2026-12-23, utils.js/payments/forspay-link.js).
+    //   포스페이 결제창 수단이 아니라 별도 API(/payment-links)다. 키에 payment_link 권한이 있어야 해서,
+    //   결제모듈에서 켠 몰(forspay_config.methods.link.enabled)에만 보인다 — ping 으로는 권한을 알 수 없다.
+    //   링크 안에서 손님이 카드 등을 고르므로 대분류는 카드(0)로 두어, 카드가 막힌 몰에서는 함께 숨는다.
+    { key: 'link',         label: '링크결제',        desc: '결제 링크를 받아 휴대폰으로 결제하거나, 결제할 분에게 보냅니다.', pg_method_id: 0, optIn: true },
 ];
 export const getForspayMethod = (key) => FORSPAY_METHODS.find((m) => m.key === String(key || '')) || null;
 
@@ -143,6 +148,39 @@ export const cancelTransaction = async ({ app_key, base = FORSPAY_API_BASE, ord_
         body,
         { headers: authHeaders(app_key) }
     );
+    return data;
+};
+
+// ── 결제링크(/payment-links, 2026-12-21 가이드) ────────────────────────────────
+//   링크 하나 = 결제 한 건, 원화만, 5분~7일(기본 30분). url 은 **만들 때 한 번만** 온다.
+//   결제는 링크의 주문번호(FPLINK…)로 기록되고, 조회·취소는 위 거래 API 를 그대로 쓴다.
+//   오류: 1000 없음(또는 기능 꺼짐) · 1001 열린 링크가 아님 · 1003 처리 중(취소는 「손님이 결제 중」) · 951 권한 없음
+export const createPaymentLink = async ({
+    app_key, base = FORSPAY_API_BASE, amount, item_name, buyer_name, expires_minutes = 30, idempotency_key,
+} = {}) => {
+    const body = {
+        amount: parseInt(amount, 10) || 0,
+        item_name: (item_name || '상품').toString().slice(0, 100),
+        expires_minutes,
+    };
+    if (buyer_name) body.buyer_name = String(buyer_name).slice(0, 50);
+    const { data } = await axios.post(`${base}/api/v1/payment-links`, body, {
+        headers: { ...authHeaders(app_key), 'Idempotency-Key': idempotency_key }, timeout: 15000,
+    });
+    return data;
+};
+export const getPaymentLink = async ({ app_key, base = FORSPAY_API_BASE, id, timeout = 8000 } = {}) => {
+    const { data } = await axios.get(`${base}/api/v1/payment-links/${Number(id)}`, { headers: authHeaders(app_key), timeout });
+    return data;
+};
+export const listPaymentLinks = async ({ app_key, base = FORSPAY_API_BASE, from, page_size = 100, timeout = 8000 } = {}) => {
+    const { data } = await axios.get(`${base}/api/v1/payment-links`, {
+        headers: authHeaders(app_key), timeout, params: { page: 1, page_size, ...(from ? { from } : {}) },
+    });
+    return Array.isArray(data?.content) ? data.content : [];
+};
+export const cancelPaymentLink = async ({ app_key, base = FORSPAY_API_BASE, id, timeout = 10000 } = {}) => {
+    const { data } = await axios.post(`${base}/api/v1/payment-links/${Number(id)}/cancel`, {}, { headers: authHeaders(app_key), timeout });
     return data;
 };
 

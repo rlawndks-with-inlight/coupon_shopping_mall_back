@@ -151,6 +151,8 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
             // 세부 수단: 간편결제는 route, 해외결제는 foreign_method 가 sub_methods.available 에 있어야 한다.
             if (!결제가능(allowedIds, m)) return false;
             const mc = methodsCfg[m.key];
+            // 링크결제처럼 새 키가 있어야 되는 수단은 결제모듈에서 켠 몰에만(설정이 없으면 숨김)
+            if (m.optIn) return mc?.enabled === true;
             if (mc && typeof mc.enabled !== 'undefined') return !!mc.enabled;
             return !m.pending;
         })

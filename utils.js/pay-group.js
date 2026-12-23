@@ -17,8 +17,12 @@ export const 묶음최대 = 10;
 export const 묶음주문번호 = (G, k) => (k <= 1 ? String(G) : `${G}-${k}`);
 const 묶음번호목록 = (G) => Array.from({ length: 묶음최대 }, (_, i) => 묶음주문번호(G, i + 1));
 
-// PG(포스페이)에 쓰는 주문번호 — 묶음이면 묶음 번호, 아니면 자기 주문번호
-export const 결제주문번호 = (trx) => String(trx?.pay_group || trx?.ord_num || '');
+// PG(포스페이)에 쓰는 주문번호 — 묶음이면 묶음 번호, 아니면 자기 주문번호.
+//   링크결제로 결제된 주문은 포스페이에 링크의 주문번호(FPLINK…)로 기록되므로 그 번호를 쓴다(2026-12-23).
+//   pay_link_ord 는 결제가 확정될 때만 채운다 — 결제 전에는 비어 있다.
+export const 결제주문번호 = (trx) => String(trx?.pay_link_ord || trx?.pay_group || trx?.ord_num || '');
+// 우리 쪽 결제 번호 — 링크결제 기록(forspay_payment_links.pay_ord)을 찾는 열쇠. 링크 번호는 섞지 않는다.
+export const 우리결제번호 = (trx) => String(trx?.pay_group || trx?.ord_num || '');
 
 // 같은 결제의 주문들(취소 원장 줄 제외). 묶음이 아니면 [trx] 그대로.
 export const 묶음주문들 = async (trx) => {

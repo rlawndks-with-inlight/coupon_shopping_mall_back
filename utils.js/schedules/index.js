@@ -3,6 +3,7 @@ import { returnMoment } from "../function.js";
 import { langProcess } from "./lang-process.js";
 import { getArfighterItems } from '../corps/arfighter.js'
 import { cleanupAbandonedPending } from "./cleanup-abandoned.js";
+import { 링크정기확인실행 } from "../../controllers/pay.controller.js";
 
 // 대표 인스턴스에서만 실행(멀티인스턴스 중복 방지). env 미설정(단일 인스턴스)이면 실행.
 //
@@ -38,6 +39,13 @@ const scheduleIndex = () => {
   schedule.scheduleJob("0 0/1 * * * *", async function () {
     if (!isLeaderInstance()) return;
     await langProcess();
+  });
+
+  // 링크결제 확인 — 1분마다. 손님이 기다리는 화면을 닫았거나 다른 사람이 결제한 주문을 결제완료로 바꾼다(2026-12-23).
+  // 정리 작업(30분마다 0초)과 겹치지 않게 20초에 돈다.
+  schedule.scheduleJob("20 * * * * *", async function () {
+    if (!isLeaderInstance()) return;
+    await 링크정기확인실행();
   });
 
   // 버려진 포스페이/페이레터 결제대기(승인 안 됨) + 자식 라인 자동 정리 — 30분마다

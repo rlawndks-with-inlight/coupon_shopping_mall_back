@@ -36,6 +36,7 @@ import { readPool } from '../config/db-pool.js';
 import { markCanceled } from '../utils.js/cancel.js';
 import { getCancelRecords as forspayGetCancelRecords, getTransaction as forspayGetTransaction } from '../utils.js/payments/forspay.js';
 import { settleForspayTransaction } from '../controllers/pay.controller.js';
+import { 링크주문인가, 링크상태 } from '../utils.js/payments/forspay-link.js';
 import { 묶음주문들, 묶음금액, 묶음현금환불 } from '../utils.js/pay-group.js';
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
@@ -110,10 +111,14 @@ const 이번일수 = 오래된것도 ? 최근일수 : Math.min(매번일수, 최
 const [[묶음칸]] = await readPool.query(
     `SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transactions' AND COLUMN_NAME='pay_group'`);
 const 묶음열 = Number(묶음칸?.n) > 0 ? ', pay_group' : '';
-const 결제번호 = (t) => String(t?.pay_group || t?.ord_num || '');
+// 링크결제(2026-12-23)로 결제된 주문은 포스페이 번호가 링크 번호(FPLINK…)다 — pay-group.js 결제주문번호 와 같은 규칙.
+const [[링크칸]] = await readPool.query(
+    `SELECT COUNT(*) AS n FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='transactions' AND COLUMN_NAME='pay_link_ord'`);
+const 링크열 = Number(링크칸?.n) > 0 ? ', pay_link_ord' : '';
+const 결제번호 = (t) => String(t?.pay_link_ord || t?.pay_group || t?.ord_num || '');
 const 한번만 = (rows) => { const 본 = new Set(); return rows.filter((t) => { const k = `${t.brand_id}/${결제번호(t)}`; if (본.has(k)) return false; 본.add(k); return true; }); };
 const [후보] = await readPool.query(
-    `SELECT id, ord_num, brand_id, amount${묶음열} FROM transactions
+    `SELECT id, ord_num, brand_id, amount${묶음열}${링크열} FROM transactions
       WHERE trx_method=41 AND trx_status IN (1, 5) AND (is_cancel_trans=0 OR is_cancel_trans IS NULL)
         AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY)
       ORDER BY id DESC
@@ -196,7 +201,7 @@ log(`완료 — 확인 ${확인} / 취소반영 ${취소반영} / 스킵 ${스�
 //   - 결제창 세션은 24시간 뒤 만료된다(포스페이 문서) — 그보다 늦은 승인은 없으니 2일이면 넉넉하다.
 const 복구일수 = parseInt(process.env.FORSPAY_RECOVER_DAYS ?? '2') || 2;
 const [대기] = await readPool.query(
-    `SELECT id, ord_num, brand_id${묶음열} FROM transactions
+    `SELECT id, ord_num, brand_id, trx_status${묶음열}${링크열} FROM transactions
       WHERE trx_method=41 AND trx_status IN (0, -1)
         AND IFNULL(is_cancel,0)=0 AND IFNULL(is_cancel_trans,0)=0 AND IFNULL(is_delete,0)=0
         AND ord_num IS NOT NULL AND ord_num <> ''
@@ -213,6 +218,13 @@ for (const t of pendings) {
     try {
         const app_key = await getAppKey(t.brand_id);
         if (!app_key) { 복구스킵++; continue; }
+        // 링크결제 주문은 링크 쪽 확인을 그대로 쓴다(이어진 링크까지 따라가고, 결제됐으면 주문에 반영한다)
+        if (await 링크주문인가(t)) {
+            await 천천히();
+            const s = await 링크상태(t, { app_key, 정산: settleForspayTransaction, 강제: true });
+            if (s.state === 'paid') { 복구++; log(`★ 승인 복구(링크결제) id=${t.id} ord=${t.ord_num} brand=${t.brand_id}`); } else 미승인++;
+            continue;
+        }
         let txn = null;
         try {
             txn = await 조회(async () => { await 천천히(); return forspayGetTransaction({ app_key, ord_num: 결제번호(t), timeout: 건당타임아웃ms }); });

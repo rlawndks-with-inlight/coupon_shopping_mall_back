@@ -215,6 +215,11 @@ export const getCancelState = async (trans_id) => {
         const [[묶음]] = await readPool.query(`SELECT pay_group FROM transactions WHERE id=?`, [tid]);
         trx.pay_group = 묶음?.pay_group || null;
     }
+    // 링크결제로 결제된 주문은 포스페이 주문번호가 링크 번호(FPLINK…)다 — 빠뜨리면 우리 주문번호로 취소를 걸어 「1000 Not found」가 난다(2026-12-23).
+    if (await hasColumn('transactions', 'pay_link_ord')) {
+        const [[링크]] = await readPool.query(`SELECT pay_link_ord FROM transactions WHERE id=?`, [tid]);
+        trx.pay_link_ord = 링크?.pay_link_ord || null;
+    }
     const [rows] = await readPool.query(
         `SELECT * FROM transaction_orders WHERE trans_id=? ORDER BY id ASC`, [tid]);
     const lines = rows.map((l) => {
