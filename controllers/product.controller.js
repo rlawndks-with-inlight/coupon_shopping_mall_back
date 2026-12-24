@@ -12,7 +12,7 @@ import { saveProductOrderFormFields } from "../utils.js/order-form.js";
 import { loadSellerScope, parseIdList, sellerBrandCondition } from "../utils.js/seller-scope.js";
 import { planForProduct, applyPlan } from "../utils.js/seller-price.js";
 import { ratedExtraSql } from "../utils.js/review-policy.js";
-import { 공개용상품, 공개용상품목록 } from "../utils.js/public-product.js";
+import { 공개용상품, 공개용상품목록, 상품관리자인가 } from "../utils.js/public-product.js";
 
 const table_name = 'products';
 
@@ -608,7 +608,9 @@ const productCtrl = {
                 }
             }
 
-            if (type == 'user' || type == 'seller' || manager_type == 'seller') {
+            // 비공개(5) 상품은 그 몰 관리자·본사만. 예전엔 /api/products 를 로그인 없이 부르면 비공개 상품까지 나왔다(2026-12-24).
+            // 이 주소는 사이트맵·RSS 도 로그인 없이 부르므로 막지 않고 비공개만 거른다.
+            if (type == 'user' || type == 'seller' || manager_type == 'seller' || !상품관리자인가(decode_user, brandId)) {
                 sql += ` AND products.status!=5 `
             }
 
@@ -755,6 +757,9 @@ const productCtrl = {
       ` : ''}
     `;
 
+            // 비공개(5) 상품 상세도 그 몰 관리자·본사만 — 목록과 같은 규칙(2026-12-24)
+            const 비공개거르기 = req?.IS_RETURN || !상품관리자인가(decode_user, brandIdNum);
+
             // id 숫자/코드 분리해서 OR 제거
             let whereClause = '';
             const whereParams = [];
@@ -763,7 +768,7 @@ const productCtrl = {
                 whereClause = `
         WHERE ${table_name}.id = ?
           AND ${table_name}.is_delete = 0
-          ${req?.IS_RETURN ? `AND ${table_name}.status != 5` : ''}
+          ${비공개거르기 ? `AND ${table_name}.status != 5` : ''}
           AND ${table_name}.brand_id = ?
       `;
                 whereParams.push(parseInt(id, 10) || 0, brandIdNum);
@@ -771,7 +776,7 @@ const productCtrl = {
                 whereClause = `
         WHERE ${table_name}.product_code = ?
           AND ${table_name}.is_delete = 0
-          ${req?.IS_RETURN ? `AND ${table_name}.status != 5` : ''}
+          ${비공개거르기 ? `AND ${table_name}.status != 5` : ''}
           AND ${table_name}.brand_id = ?
       `;
                 whereParams.push(id, brandIdNum);

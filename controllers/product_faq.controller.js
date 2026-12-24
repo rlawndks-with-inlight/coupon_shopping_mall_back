@@ -35,6 +35,10 @@ const productFaqCtrl = {
             if (is_manager) {
                 data.content = (data.content || []).map((item) => ({ ...item, writer_name: decField(item?.writer_name) }));
             }
+            // 글쓴이 로그인 아이디는 관리자 상품문의 목록만 쓴다(2026-12-24). 이 주소는 로그인 없이도 열려 있다.
+            if (req.IS_RETURN || !(Number(decode_user?.level) >= 10)) {
+                (data?.content || []).forEach((item) => { delete item.writer_user_name; });
+            }
 
             return response(req, res, 100, "success", data);
         } catch (err) {

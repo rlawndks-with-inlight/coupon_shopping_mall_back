@@ -139,6 +139,9 @@ const postCtrl = {
                 //    오프라인 대입으로 비밀번호를 알아낼 수 있다 — 응답에서 반드시 제거한다.
                 //    연락처 원문도 목록에서는 쓸 일이 없다(상세에서 직원만 본다).
                 const { password, none_user_phone_idx, none_user_phone, none_user_name, ...safe } = item;
+                // 글쓴이 로그인 아이디는 관리자 글 목록(/api/posts)만 쓴다. 손님 화면 응답에도 실려
+                // 공지를 쓴 관리자 아이디가 F12 로 보였다(2026-12-24).
+                if (req.IS_RETURN) delete safe.writer_user_name;
                 return {
                     ...safe,
                     replies: (child_posts.filter(itm => itm.parent_id == item.id))
