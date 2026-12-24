@@ -46,6 +46,13 @@ const userCtrl = {
             // 프론트는 마스터(본사)에서 is_user=0 을 보내 '전체(운영자 포함)'를 뜻하는데,
             // 그게 truthy 로 걸려 늘 `AND level=0` 이 붙었다 —
             // 본사 회원관리에서 레벨40·50 운영자 계정이 영영 안 보였다.
+            // 2026-12-24: 손님 명단은 「회원관리」 메뉴와 같이 레벨 40(가맹점 관리자)부터.
+            //   셀러(10)는 이 목록을 쓰는 화면이 없고, 영업자(15)·총판(20)은 셀러·영업자 고르기에만 쓴다
+            //   (front: pages/manager/users/agents·sellers). 예전엔 레벨 10이면 몰 전 회원 실명·전화가 나갔다.
+            if (Number(decode_user?.level) < 40) {
+                if (Number(decode_user?.level) < 15) return lowLevelException(req, res);
+                sql += ` AND level>=10 `
+            }
             if (isTruthyFlag(is_user)) {
                 sql += ` AND level=0 `
             }
@@ -130,6 +137,12 @@ const userCtrl = {
             data = data[0][0];
             // 브랜드 경계를 dns 가 아니라 토큰 기준으로 본다(레벨50 마스터는 교차 허용).
             if (!data || !canWriteBrand(decode_user, data?.brand_id)) {
+                return lowLevelException(req, res);
+            }
+            // 2026-12-24: 레벨 40 미만은 본인, 또는 영업자(15)·총판(20)이 직원 계정(레벨 10 이상)을 볼 때만.
+            //   손님 회원 상세는 「회원관리」(레벨 40)에서만 연다.
+            if (Number(decode_user?.level) < 40 && Number(data?.id) !== Number(decode_user?.id)
+                && !(Number(decode_user?.level) >= 15 && Number(data?.level) >= 10)) {
                 return lowLevelException(req, res);
             }
             data['sns_obj'] = JSON.parse(data?.sns_obj ?? '{}');

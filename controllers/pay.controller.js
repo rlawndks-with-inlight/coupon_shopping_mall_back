@@ -814,11 +814,25 @@ const payCtrl = {
       // 그 경로는 저장할 때부터 결제완료(5)로 넣고 PG 실패 시에도 5 가 남아, 돈 안 낸 주문이 결제완료로 보였다.
       // 2026-10-19 운영 확인: 최근 90일 주문은 전부 등록된 모듈로 들어왔다(어긋난 건 0).
       {
+        // 화면이 고른 모듈(payment_modules.id)이 이 몰·이 결제수단 것이면 그것을, 아니면 그 수단의 마지막 모듈을 쓴다.
+        const 고른모듈 = Number(req.body?.payment_modules?.id) || 0;
         const [[모듈]] = await readPool.query(
-          `SELECT id FROM payment_modules WHERE brand_id=? AND trx_type=? LIMIT 1`, [brand_id, trx_method]);
+          `SELECT id, pay_key, mid, tid FROM payment_modules WHERE brand_id=? AND trx_type=? ORDER BY (id=?) DESC, id DESC LIMIT 1`,
+          [brand_id, trx_method, 고른모듈]);
         if (!모듈) {
           logger.error(`[pays/ready] 등록 안 된 결제수단 거부 brand=${brand_id} trx_method=${trx_method}`);
           return response(req, res, -100, "이 쇼핑몰에서 사용할 수 없는 결제수단입니다.", false);
+        }
+        // 결제 키는 화면이 보낸 값을 믿지 않고 DB 에서 읽는다(2026-12-24).
+        //   예전엔 몰 설정 응답(비로그인)에 pay_key·mid·tid 를 실어 보내고, 화면이 그것을 되실어 보냈다 —
+        //   누구나 F12 로 키를 보고 결제사 API 를 직접 부를 수 있었다. 이제 몰 설정에서는 빼고
+        //   (utils.js/payments/forspay-allowed.js 결제수단목록), 쓰는 수단만 여기서 채운다:
+        //   1 수기결제(페이베리 hand 로 그대로 넘긴다), 2·21 인증결제(결제창 주소에 키가 들어가 응답으로 돌려준다).
+        if ([1, 2, 21].includes(Number(trx_method))) {
+          pay_key = 모듈.pay_key ?? '';
+          mid = 모듈.mid ?? '';
+          tid = 모듈.tid ?? '';
+          req.body = { ...req.body, pay_key, mid, tid };
         }
       }
       // 비회원 주문 비밀번호 길이 검증.
@@ -1440,6 +1454,8 @@ const payCtrl = {
 
       return response(req, res, 100, "success", {
         id: trans_id,
+        // 인증결제(페이베리 2·위루트 21)는 화면이 결제창 주소에 키를 넣어 연다 — 이 주문을 시작한 사람에게만 돌려준다.
+        ...([2, 21].includes(Number(trx_method)) ? { pay_key, mid, tid } : {}),
       });
     } catch (err) {
       console.log(err);

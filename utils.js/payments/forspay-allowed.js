@@ -128,7 +128,7 @@ export const 대분류지금확인 = async (brandId, app_key) => {
 // 순서는 FORSPAY_METHODS 배열 순서다(포스페이는 순서를 주지 않는다).
 export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || []).flatMap((item) => {
     if (item?.trx_type != 41) {
-        // ⚠ 여기서 pay_key·mid·tid 가 비로그인 방문자에게도 그대로 내려간다
+        // (예전 기록) 여기서 pay_key·mid·tid 가 비로그인 방문자에게도 그대로 내려갔다
         //   (localStorage.themeDnsData 에도 저장된다).
         //   한 번 제거해 봤으나 프론트가 이 값을 결제 요청에 되실어 보내는 구조라
         //   포스페이 외 결제수단(무통장입금·수기결제 등)이 죽는다 — 되돌렸다.
@@ -136,7 +136,11 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
         //   brand_id + trx_method 로 DB 에서 자격증명을 읽는 경로를 먼저 만들고,
         //   그 다음 응답에서 제거하는 것이다.
         //   ShopGo 산하는 결제모듈이 포스페이(41)뿐이라(DB 확인) 실노출이 없다.
-        return [{ ...item, ...getPayType(item?.trx_type) }];
+        // 2026-12-24: 결제 키는 빼고 내보낸다. 쓰는 결제수단(1·2·21)은 pays/ready 가 DB 에서 읽어 쓴다
+        //   (2·21 은 결제창을 열 키를 그 주문 응답으로만 돌려준다). 관리자 취소는 주문 행에 저장된 키를 쓴다.
+        //   핀트리(3·4)·헥토(30·31)는 화면 코드에 박힌 값을 써서 이 칸을 보지 않는다.
+        const { pay_key, mid, tid, ...공개칸 } = item || {};
+        return [{ ...공개칸, ...getPayType(item?.trx_type) }];
     }
     // 수단별 노출 설정(enabled) 파싱. 설정 없으면 pending(삼성페이) 제외 전부 노출.
     let methodsCfg = {};

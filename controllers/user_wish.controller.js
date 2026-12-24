@@ -1,4 +1,5 @@
 'use strict';
+import { 공개용상품목록 } from "../utils.js/public-product.js";
 import { deleteQuery, getSelectQueryList, insertQuery, selectQuerySimple, updateQuery } from "../utils.js/query-util.js";
 import { checkDns, checkLevel, isItemBrandIdSameDnsId, lowLevelException, response, settingFiles, 서버오류문구 } from "../utils.js/util.js";
 import 'dotenv/config';
@@ -68,7 +69,7 @@ const userWishCtrl = {
             data.unshift(0);
             const placeholders = data.map(() => '?').join(',');
             let items = await readPool.query(`SELECT * FROM products WHERE id IN (${placeholders}) `, data);
-            items = items[0];
+            items = 공개용상품목록(items[0], decode_user); // 위탁자 연락처·관리 메모 빼기
             for (var i = 0; i < items?.length; i++) {
                 items[i].lang_obj = JSON.parse(items[i].lang_obj ?? '{}')
             }

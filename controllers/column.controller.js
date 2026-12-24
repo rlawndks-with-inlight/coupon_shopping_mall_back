@@ -14,6 +14,8 @@ const columnCtrl = {
         try {
             const decode_user = checkLevel(req.cookies.token, 50, res);
             const decode_dns = checkDns(req.cookies.dns);
+            // 2026-12-24: 검사 결과를 보지 않아 비로그인으로 DB 표 이름이 나갔다. 「컬럼관리」 메뉴와 같이 본사(50)만.
+            if (!decode_user) return lowLevelException(req, res);
             let data = await readPool.query(`SELECT TABLE_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA='comagain_shop' GROUP BY TABLE_NAME ORDER BY TABLE_NAME ASC`);
             data = data[0];
             data = data.map(item => {
@@ -30,8 +32,9 @@ const columnCtrl = {
     },
     columns: async (req, res, next) => {
         try {
-            const decode_user = checkLevel(req.cookies.token, 0, res);
+            const decode_user = checkLevel(req.cookies.token, 50, res);
             const decode_dns = checkDns(req.cookies.dns);
+            if (!decode_user) return lowLevelException(req, res); // 위 tables 와 같은 이유(본사 전용 화면)
             const { table } = req.params;
             const allowedTables = ['products', 'users', 'transactions', 'brands', 'seller_products', 'posts', 'product_categories', 'product_category_groups', 'product_reviews', 'product_properties', 'product_property_groups', 'popups', 'points', 'payment_modules', 'phone_registration', 'user_wishs', 'user_address', 'consignments', 'product_images', 'product_faqs', 'post_categories', 'sellers', 'transaction_orders', 'seller_adjustments', 'logs'];
             if (!allowedTables.includes(table)) {

@@ -12,6 +12,7 @@ import { saveProductOrderFormFields } from "../utils.js/order-form.js";
 import { loadSellerScope, parseIdList, sellerBrandCondition } from "../utils.js/seller-scope.js";
 import { planForProduct, applyPlan } from "../utils.js/seller-price.js";
 import { ratedExtraSql } from "../utils.js/review-policy.js";
+import { 공개용상품, 공개용상품목록 } from "../utils.js/public-product.js";
 
 const table_name = 'products';
 
@@ -369,6 +370,7 @@ const productCtrl = {
                     const cached = await redisClient.get(listCacheKey);
                     if (cached) {
                         const data = JSON.parse(cached);
+                        공개용상품목록(data?.content, decode_user); // 배포 전에 쌓인 캐시에도 칸이 남아 있다
                         return response(req, res, 100, "success(cache)", data);
                     }
                 } catch (e) {
@@ -648,7 +650,8 @@ const productCtrl = {
                     data.content[i].product_price = data.content[i].seller_price;
                 }
             }
-            //console.log(data)
+            // 위탁자 이름·휴대폰·관리 메모·관리자 아이디는 그 몰 관리자에게만(utils.js/public-product.js)
+            공개용상품목록(data?.content, decode_user);
 
             // ─────────────────────────────
             // 리스트 캐시 저장 (예: 60초)
@@ -715,6 +718,7 @@ const productCtrl = {
                     const cached = await redisClient.get(detailCacheKey);
                     if (cached) {
                         const data = JSON.parse(cached);
+                        공개용상품(data, decode_user); // 배포 전에 쌓인 캐시에도 칸이 남아 있다
                         return response(req, res, 100, 'success(cache)', data);
                     }
                 } catch (e) {
@@ -937,6 +941,9 @@ const productCtrl = {
                 // 단일 트리 연결테이블 카테고리 id 배열(폼 다중선택 로드). category_id0/1/2 는 dual-write 로 병존.
                 category_ids: (when_data?.category_links || []).map((r) => r.category_id),
             };
+
+            // 위탁자 이름·휴대폰·관리 메모·관리자 아이디는 그 몰 관리자에게만(utils.js/public-product.js)
+            공개용상품(data, decode_user);
 
             // ─────────────────────────────
             // 상세 캐시 저장 (예: 300초)

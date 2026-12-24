@@ -31,6 +31,17 @@ const phoneRegistrationCtrl = {
             sql += ` LEFT JOIN users AS registered_user ON (${table_name}.phone_number COLLATE utf8mb4_general_ci = registered_user.phone_num OR ${table_name}.phone_idx COLLATE utf8mb4_general_ci = registered_user.phone_idx) AND ${table_name}.brand_id=registered_user.brand_id AND registered_user.is_delete=0 `
 
             let whereParams = [];
+            // 2026-12-24: 로그인 없이 부르면 몰 조건 없이 등록 번호·등록 회원 실명이 나갔다.
+            //   · 관리자 목록(type=manager)은 레벨 10 이상만.
+            //   · 가입 화면의 「등록된 번호인가」 확인(type=user)은 로그인 전이라 열어 두되, 있다/없다만 돌려준다
+            //     (front: views/shop/demo-4·demo-9/auth/sign-up.js 는 content.length 만 본다).
+            const 가입확인 = type != 'manager';
+            if (!가입확인 && (!decode_user || Number(decode_user?.level) < 10)) {
+                return lowLevelException(req, res);
+            }
+            if (가입확인 && !String(phone_number ?? '').trim()) {
+                return response(req, res, 100, "success", { content: [], total: 0 });
+            }
             if (type == 'manager') {
                 if (decode_user?.level >= 20) {
                     sql += ` WHERE ${table_name}.brand_id=? `;
@@ -47,6 +58,9 @@ const phoneRegistrationCtrl = {
 
             let data = await getSelectQueryList(sql, columns, req.query, [], whereParams);
 
+            if (가입확인) {
+                return response(req, res, 100, "success", { content: (data?.content || []).map((r) => ({ id: r.id })), total: data?.total ?? 0 });
+            }
             decListContent('phone_registration', data); // phone_number 복호화
             (data?.content || []).forEach((r) => { if (r.registered_name) r.registered_name = decField(r.registered_name); }); // JOIN된 회원 실명 복호화
             return response(req, res, 100, "success", data);
@@ -62,6 +76,9 @@ const phoneRegistrationCtrl = {
         try {
             const decode_user = checkLevel(req.cookies.token, 0, res);
             const decode_dns = checkDns(req.cookies.dns);
+            if (!decode_user || Number(decode_user?.level) < 10) {
+                return lowLevelException(req, res); // 2026-12-24: 비로그인으로 등록 행(복호화 전화)이 나가지 않게
+            }
             const { brand_id, seller_id, phone_num } = req.params;
             let data = await readPool.query(`SELECT * FROM ${table_name} WHERE brand_id=? AND seller_id=? AND (phone_number=? OR phone_idx=?)`, [brand_id, seller_id, phone_num, blindIndex(phone_num)])
             data = data[0][0];

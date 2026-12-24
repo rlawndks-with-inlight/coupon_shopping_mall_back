@@ -101,6 +101,19 @@ app.use('/api/product-reviews/guest', guestReviewLimiter);
 // 받은 분 후기·나중 구매 확인도 송장번호+전화번호(또는 주문비밀번호)를 몸통으로 받는다 — 같은 제한.
 app.use('/api/product-reviews/recipient', guestReviewLimiter);
 app.use('/api/product-reviews/:id/verify', guestReviewLimiter);
+// 비회원 1:1문의 조회(연락처+글 비밀번호) — 글 비밀번호는 4자부터라 공통 제한(분당 300)으로는 숫자 4자리가 30분 남짓에 뚫린다(2026-12-24).
+// 주문조회와 같이 IP당 10분 30회. **비밀번호로 여는 조회만** 센다 — 글쓰기·관리자의 수정·삭제는 세지 않는다.
+//   · POST /api/shop/post/guest-check
+//   · GET(HEAD) /api/shop/post/:id · /api/posts/:id 에 password 가 실린 것(postCtrl.get 은 쿼리·몸통 둘 다 본다)
+const 글비번조회 = (req) => ['GET', 'HEAD'].includes(req.method)
+    ? !!(req.query?.password || req.body?.password)
+    : req.method === 'POST' && /^\/guest-check\/?$/i.test(req.path);
+const guestPostLimiter = rateLimit({
+    ...리밋공통, windowMs: 10 * 60 * 1000, max: 30,
+    skip: (req) => 손님IP(req) === null || !글비번조회(req),
+    message: { result: -429, message: '조회 시도가 너무 많습니다. 잠시 후 다시 시도해주세요.', data: false },
+});
+app.use(['/api/shop/post', '/api/posts'], guestPostLimiter);
 // express.json() 제거됨 - bodyParser.json()이 동일 역할 수행
 
 // 한글 자소 분리(NFD) → 조합형(NFC) 정규화 미들웨어

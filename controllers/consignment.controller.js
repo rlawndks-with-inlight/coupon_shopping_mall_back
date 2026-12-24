@@ -14,6 +14,11 @@ const consignmentCtrl = {
         try {
             const decode_user = checkLevel(req.cookies.token, 0, res);
             const decode_dns = checkDns(req.cookies.dns);
+            // 2026-12-24: 로그인 검사가 없어 위탁자 이름·전화, 위탁 회원 실명이 비로그인으로 나갔다.
+            // 이 목록은 관리자 「위탁 변경/수거 요청」 화면만 부른다.
+            if (!decode_user || Number(decode_user?.level) < 10) {
+                return lowLevelException(req, res);
+            }
             const { type } = req.query;
 
             let columns = [
@@ -55,6 +60,9 @@ const consignmentCtrl = {
         try {
             const decode_user = checkLevel(req.cookies.token, 0, res);
             const decode_dns = checkDns(req.cookies.dns);
+            if (!decode_user || Number(decode_user?.level) < 10) {
+                return lowLevelException(req, res); // 목록과 같은 이유(관리자 화면 전용)
+            }
             const { id } = req.params;
             let data = await readPool.query(`SELECT * FROM ${table_name} WHERE id=?`, [id])
             data = data[0][0];

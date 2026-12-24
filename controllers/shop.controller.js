@@ -1,4 +1,6 @@
 'use strict';
+import { 손님주문 } from "../utils.js/public-order.js";
+import { pickPublicSeller } from "../utils.js/public-seller.js";
 import { checkIsManagerUrl, getMainObjType, returnMoment } from "../utils.js/function.js";
 import { deleteQuery, getMultipleQueryByWhen, getSelectQueryList, hasColumn } from "../utils.js/query-util.js";
 import { categoryDepth, checkDns, checkLevel, findChildIds, findParent, homeItemsSetting, homeItemsWithCategoriesSetting, isItemBrandIdSameDnsId, lowLevelException, makeObjByList, makeTree, makeUserToken, response, getPayType, 서버오류문구 } from "../utils.js/util.js";
@@ -330,9 +332,11 @@ const shopCtrl = {
                 delete seller.name;
                 delete seller.phone_num;
             });
+            // 2026-12-24: 위에서 지우는 칸 말고도 정산계좌(acct_*)·주소·사업자번호·신분증/통장 사진 주소가
+            // 비로그인 응답에 그대로 실렸다. /api/sellers/:id 와 같은 공개 칸 목록만 남긴다.
             data['sellers'] = data?.sellers.map((item) => {
                 return {
-                    ...item,
+                    ...pickPublicSeller(item),
                     sns_obj: JSON.parse(item?.sns_obj ?? '{}'),
                     theme_css: JSON.parse(item?.theme_css ?? '{}'),
                 }
@@ -620,6 +624,7 @@ const shopCtrl = {
             }
 
             decRows('transactions', sql_result['orders']); // 주문자명·전화·주소 복호화
+            손님주문(sql_result['orders']); // 결제사 키 빼기
             data = {
                 ...data,
                 ...sql_result,

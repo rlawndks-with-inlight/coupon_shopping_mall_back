@@ -1,4 +1,6 @@
 'use strict';
+import { pickPublicSeller } from "../utils.js/public-seller.js";
+import { 공개용상품목록 } from "../utils.js/public-product.js";
 import { checkIsManagerUrl } from "../utils.js/function.js";
 import { deleteQuery, getSelectQueryList, insertQuery, selectQuerySimple, updateQuery } from "../utils.js/query-util.js";
 import { canWriteBrand, checkDns, checkLevel, createHashedPassword, isItemBrandIdSameDnsId, loadOwnedRow, lowLevelException, makeObjByList, makeUserChildrenList, makeTree, resolveWriteBrandId, response, settingFiles, 서버오류문구 } from "../utils.js/util.js";
@@ -18,36 +20,7 @@ const table_name = 'users';
 // 그래서 여기엔 레벨 가드를 걸 수 없다. 대신 '무엇을 내려주는가'를 좁힌다.
 // 예전엔 dns 쿠키(GET /api/domain 으로 누구나 발급)만 확인하고 SELECT * 를 그대로 내려서,
 // 복호화된 실명·전화번호·계좌번호·사업자번호·계약서/신분증 이미지까지 비로그인으로 새어나갔다.
-const SELLER_PUBLIC_COLUMNS = [
-    'id',
-    'brand_id',
-    'level',
-    'user_name',
-    'nickname',
-    'seller_name',
-    'comment',
-    'profile_img',
-    'background_img',
-    'seller_logo_img',
-    'seller_color',
-    'seller_demo_num',
-    'seller_brand',
-    'seller_category',
-    'seller_property',
-    'seller_range_u',
-    'seller_range_o',
-    'sns_obj',
-    'theme_css',
-    'dns',
-    'created_at',
-];
-const pickPublicSeller = (row = {}) => {
-    let result = {};
-    for (const key of SELLER_PUBLIC_COLUMNS) {
-        if (key in row) result[key] = row[key];
-    }
-    return result;
-};
+// 공개 칸 목록은 몰 설정(GET /api/shop/)도 같이 쓴다 → utils.js/public-seller.js
 
 const sellerCtrl = {
     list: async (req, res, next) => {
@@ -148,7 +121,7 @@ const sellerCtrl = {
                 return lowLevelException(req, res);
             }
             let products = await readPool.query(`SELECT * FROM products WHERE id IN (SELECT product_id FROM products_and_sellers WHERE seller_id=? ORDER BY id DESC)`, [id]);
-            products = products[0];
+            products = 공개용상품목록(products[0], decode_user); // 위탁자 연락처·관리 메모 빼기
             data['sns_obj'] = JSON.parse(data?.sns_obj ?? '{}');
             data['theme_css'] = JSON.parse(data?.theme_css ?? '{}');
             //data["slider_css"] = JSON.parse(data?.slider_css ?? "{}");

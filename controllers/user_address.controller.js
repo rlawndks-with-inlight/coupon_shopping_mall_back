@@ -156,7 +156,8 @@ const userAddressCtrl = {
                 return lowLevelException(req, res);
             }
             // 본인 것이 아니면 관리자·셀러여야 한다.
-            const isStaff = (decode_user?.level ?? 0) >= 10;
+            // 남의 배송지는 가맹점 관리자(40)부터 — 관리자 화면 어디도 배송지 단건을 부르지 않는다(2026-12-24, 예전 10).
+            const isStaff = (decode_user?.level ?? 0) >= 40;
             const assertOwner = (row) => isStaff || row?.user_id == decode_user?.id;
 
             const brandId = decode_dns?.id ?? 0;

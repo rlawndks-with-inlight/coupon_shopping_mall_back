@@ -1,4 +1,5 @@
 'use strict';
+import { 손님주문 } from "../utils.js/public-order.js";
 import { checkIsManagerUrl } from "../utils.js/function.js";
 import { deleteQuery, getSelectQueryList, insertQuery, selectQuerySimple, updateQuery, hasColumn } from "../utils.js/query-util.js";
 import { 묶음첫줄식, 묶음요약붙이기 } from "../utils.js/pay-group.js";
@@ -385,6 +386,7 @@ const transactionCtrl = {
             }
             //console.log(data)
             decListContent('transactions', data); // 읽기 복호화(주문자명·전화·주소)
+            if (손님화면) 손님주문(data?.content); // 결제사 키는 관리자 취소에만 쓴다
             return response(req, res, 100, "success", data);
         } catch (err) {
             console.log(err)
@@ -445,7 +447,7 @@ const transactionCtrl = {
                 }
                 await 부분취소정보붙이기(list);
                 decRows('transactions', list); // 읽기 복호화
-                return response(req, res, 100, "success", list) // 배열
+                return response(req, res, 100, "success", 손님주문(list)) // 배열
             }
 
             // ⚠ 여기부터는 '주문 한 건'을 직접 지목해 가져오는 경로다.
@@ -489,11 +491,20 @@ const transactionCtrl = {
                 if (!isStaff && !isOwner) {
                     return lowLevelException(req, res);
                 }
+                // 2026-12-24: 셀러(10)·영업자(15)는 주문 목록과 같은 범위의 주문만 단건으로도 본다.
+                //   예전엔 레벨 10 이상이면 번호만 바꿔 그 몰 모든 주문의 이름·전화·주소(복호화)를 받았다.
+                if (isStaff && !isOwner && Number(decode_user?.level) < 40) {
+                    const 범위 = 주문범위(decode_user, decode_dns);
+                    const [[보임]] = await readPool.query(
+                        `SELECT 1 AS ok FROM ${table_name} WHERE ${table_name}.id=? AND ${범위.sql} LIMIT 1`, [data.id, ...범위.params]);
+                    if (!보임) return lowLevelException(req, res);
+                }
             }
             await attachOrders(data);
             await 부분취소정보붙이기([data]);
 
             decRow('transactions', data); // 읽기 복호화
+            if (!(Number(decode_user?.level) >= 10)) 손님주문(data);
             return response(req, res, 100, "success", data)
         } catch (err) {
             console.log(err)
