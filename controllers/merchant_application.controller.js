@@ -5,6 +5,7 @@ import 'dotenv/config';
 import logger from "../utils.js/winston/index.js";
 import { readPool } from "../config/db-pool.js";
 import { 실제취소시각식, 부분환불합 } from "../utils.js/cancel.js";
+import { 가맹점매출 } from "../utils.js/merchant-sales.js";
 import { sendMail } from "../utils.js/mail.js";
 import { seedDefaultBoards } from "../utils.js/seed-boards.js";
 import { encForSave, decRow, decRows } from "../utils.js/pii.js";
@@ -665,6 +666,21 @@ const merchantApplicationCtrl = {
         } catch (err) {
             console.log(err);
             logger.error(JSON.stringify(err?.response?.data || err?.message || err));
+            return response(req, res, -200, 서버오류문구(err), false);
+        }
+    },
+
+    // 가맹점별 매출 — 최상위 관리자(레벨50)만. 본사 계정(레벨40)은 주소를 직접 불러도 403.
+    //   화면: /manager/merchant-sales. s_dt·e_dt(주문한 날, yyyy-mm-dd)가 없으면 전체 기간.
+    sales: async (req, res, next) => {
+        try {
+            const auth = await requireMasterManager(req, res, 50);
+            if (!auth) return;
+            if (!auth.master) return response(req, res, -404, "마스터 브랜드를 찾을 수 없습니다", false);
+            const data = await 가맹점매출({ master_id: auth.master.id, s_dt: req.query.s_dt, e_dt: req.query.e_dt });
+            return response(req, res, 100, "success", data);
+        } catch (err) {
+            logger.error(`[가맹점 매출] ${err?.sqlMessage || err?.message || err}`);
             return response(req, res, -200, 서버오류문구(err), false);
         }
     },
