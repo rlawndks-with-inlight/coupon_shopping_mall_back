@@ -16,6 +16,7 @@ import { readPool, writePool } from '../../config/db-pool.js';
 import { hasColumn } from '../query-util.js';
 import { blindIndex } from '../crypto-util.js';
 import { 휴대폰정리, 휴대폰인가 } from '../order-alert.js';
+import { 문자실패알림예약 } from '../sms-balance.js';
 import { 손님아이피 } from '../util.js';
 import logger from '../winston/index.js';
 
@@ -117,12 +118,16 @@ export const 링크문자보내기 = async ({ req, brand_id, trans_ids, pay_ord,
             receiver: 휴대폰정리(phone), msg, title: `[${[...몰].slice(0, 12).join('')}] 결제 링크`, msg_type: 'lms',
         }), { timeout: 기다림 });
         const 됨 = Number(data?.code) === 100;
-        if (!됨) logger.error(`[링크문자] 보내자가 거절 brand_id=${brand_id} pay_ord=${pay_ord} code=${data?.code} ${가리기(data?.message)}`);
+        if (!됨) {
+            logger.error(`[링크문자] 보내자가 거절 brand_id=${brand_id} pay_ord=${pay_ord} code=${data?.code} ${가리기(data?.message)}`);
+            문자실패알림예약({ 어디: '링크결제 문자', code: data?.code, message: data?.message }); // 본사에 메일(하루 한 번)
+        }
         return await 결과적기(id, 됨 ? 'sent' : 'failed', data?.code);
     } catch (e) {
         // 답을 기다리다 끊긴 것은 이미 보내졌을 수 있다 — 「못 보냈다」고 하지 않는다
         const 모름 = !!id && !e?.response && ['ECONNABORTED', 'ETIMEDOUT', 'ECONNRESET'].includes(e?.code);
         logger.error(`[링크문자] 보내기 실패 brand_id=${brand_id} pay_ord=${pay_ord}: ${e?.response?.status ?? ''} ${e?.code ?? ''} ${가리기(e?.sqlMessage || e?.message)}`);
+        if (id && !모름 && !e?.sqlMessage) 문자실패알림예약({ 어디: '링크결제 문자', code: e?.response?.status ?? e?.code, message: e?.message });
         return await 결과적기(id, 모름 ? 'unknown' : 'failed', e?.response?.status ?? e?.code);
     }
 };

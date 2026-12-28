@@ -4,6 +4,7 @@ import { langProcess } from "./lang-process.js";
 import { getArfighterItems } from '../corps/arfighter.js'
 import { cleanupAbandonedPending } from "./cleanup-abandoned.js";
 import { 링크정기확인실행 } from "../../controllers/pay.controller.js";
+import { 잔액점검 } from "../sms-balance.js";
 
 // 대표 인스턴스에서만 실행(멀티인스턴스 중복 방지). env 미설정(단일 인스턴스)이면 실행.
 //
@@ -46,6 +47,12 @@ const scheduleIndex = () => {
   schedule.scheduleJob("20 * * * * *", async function () {
     if (!isLeaderInstance()) return;
     await 링크정기확인실행();
+  });
+
+  // 문자 잔액 확인 — 한 시간마다. 5만 원·1만 원 아래로 내려가면 본사에 메일(2026-12-28)
+  schedule.scheduleJob("40 5 * * * *", async function () {
+    if (!isLeaderInstance()) return;
+    await 잔액점검();
   });
 
   // 버려진 포스페이/페이레터 결제대기(승인 안 됨) + 자식 라인 자동 정리 — 30분마다

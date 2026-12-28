@@ -5,6 +5,7 @@ import { readPool, writePool } from '../config/db-pool.js';
 import { 묶음주문들 } from './pay-group.js';
 import { 처리대기건수 } from './order-counts.js';
 import logger from './winston/index.js';
+import { 문자실패알림예약 } from './sms-balance.js';
 
 // 가맹점 새 주문 알림 — 결제가 완료되면 그 몰이 정한 휴대폰으로 **문자**를 보낸다. 보내는 곳: 보내자(bonaeja), 우리 플랫폼 계정 하나.
 //   2026-12-11 카카오 알림톡으로 만들었다가 2026-12-28 문자로 정했다(사장님). 테이블 이름의 alimtalk 은 그때 것이다.
@@ -147,7 +148,10 @@ export const 새주문알림 = async (trans_id) => {
         if (!id) return 'duplicate';
         const 결과 = await 문자보내기({ 받는번호: 설정.phones, 글 });
         await 기록마침(id, 결과);
-        if (!결과.ok) logger.error(`[새 주문 알림] 실패 brand=${trx.brand_id} ref=${ref}: ${결과.code ?? ''} ${결과.message}`);
+        if (!결과.ok) {
+            logger.error(`[새 주문 알림] 실패 brand=${trx.brand_id} ref=${ref}: ${결과.code ?? ''} ${결과.message}`);
+            문자실패알림예약({ 어디: '새 주문 알림', code: 결과.code, message: 결과.message }); // 본사에 메일(하루 한 번)
+        }
         return 결과.ok ? 'sent' : 'failed';
     } catch (e) {
         // 테이블이 아직 없으면(마이그레이션 전) 조용히 지나간다
@@ -172,5 +176,6 @@ export const 시험알림 = async ({ brand_id, created_by }) => {
     const id = await 기록잡기({ brand_id, kind: 'test', ref: `test-${Date.now()}`, 받는번호: 설정.phones, 글, created_by });
     const 결과 = await 문자보내기({ 받는번호: 설정.phones, 글 });
     if (id) await 기록마침(id, 결과);
+    if (!결과.ok) 문자실패알림예약({ 어디: '새 주문 알림 시험 문자', code: 결과.code, message: 결과.message });
     return { ok: 결과.ok, message: 결과.ok ? `${설정.phones.length}개 번호로 시험 문자를 보냈습니다.` : `보내지 못했습니다. ${결과.code ?? ''} ${결과.message}`.trim() };
 };
