@@ -32,7 +32,7 @@ import { 결제대기정리 } from "../utils.js/schedules/cleanup-abandoned.js";
 import { 결제주문번호, 우리결제번호, 묶음주문들, 묶음금액, 묶음현금환불, 묶음주문번호, 묶음최대 } from "../utils.js/pay-group.js";
 import { logTrx, actorOf } from "../utils.js/trx-log.js";
 import { 늦은승인정리 } from "../utils.js/late-approve.js";
-import { 새주문알림예약 } from "../utils.js/alimtalk.js";
+import { 새주문알림예약 } from "../utils.js/order-alert.js";
 
 
 const table_name = "transactions";
@@ -1608,7 +1608,7 @@ const payCtrl = {
         }
         await logTrx({ trans_id: id, brand_id: dns_data?.id, kind: 'approve', from_status: Number(pay_data?.trx_status), to_status: 5, actor: { type: 'system' }, note: 'PG 승인 확정' });
         await 늦은승인정리(pay_data, { note: 'PG 통지' });
-        새주문알림예약(id); // 가맹점 새 주문 알림톡(켜진 몰만, 응답은 안 기다림)
+        새주문알림예약(id); // 가맹점 새 주문 알림(켜진 몰만, 응답은 안 기다림)
         // 적립은 정책 함수 한 곳에서 센다 — 여기서 직접 곱하면 적립률 상한(100%)이 안 걸린다.
         const 쌓을것 = 적립예정({ dns: dns_data, 결제금액: amount });
         if (쌓을것 > 0) {
@@ -2290,7 +2290,7 @@ async function settlePayletterTransaction(transId, data = {}) {
   }, transId);
   await logTrx({ trans_id: transId, brand_id: trx.brand_id, kind: 'approve', from_status: Number(trx.trx_status), to_status: 5, actor: { type: 'system' }, note: '페이레터 승인 확정' });
   await 늦은승인정리(trx, { note: '페이레터' });
-  새주문알림예약(transId); // 이 함수는 읽고-쓰기라 경합에 샌다 — 두 번 불려도 알림톡 기록의 UNIQUE 가 한 번만 보낸다
+  새주문알림예약(transId); // 이 함수는 읽고-쓰기라 경합에 샌다 — 두 번 불려도 알림 기록의 UNIQUE 가 한 번만 보낸다
 
   // 포인트 적립 (기존 pays.result 성공 로직과 동일)
   let brandRows = await readPool.query(`SELECT * FROM brands WHERE id=?`, [trx.brand_id]);
@@ -2462,7 +2462,7 @@ async function settleForspayTransaction(transId, txn = {}, extra = {}) {
   }
   await logTrx({ trans_id: transId, brand_id: trx.brand_id, kind: 'approve', from_status: Number(trx.trx_status), to_status: 5, actor: { type: 'system' }, note: 링크번호 ? '포스페이 승인 확정(링크결제)' : '포스페이 승인 확정' });
   await 늦은승인정리(trx, { note: '포스페이' });
-  새주문알림예약(transId); // 가맹점 새 주문 알림톡(켜진 몰만, 응답은 안 기다림)
+  새주문알림예약(transId); // 가맹점 새 주문 알림(켜진 몰만, 응답은 안 기다림)
 
   // 포인트 적립 (우리가 방금 정산을 확정한 경우에만 — 위 affectedRows 로 1회 보장)
   let brandRows = await readPool.query(`SELECT * FROM brands WHERE id=?`, [trx.brand_id]);

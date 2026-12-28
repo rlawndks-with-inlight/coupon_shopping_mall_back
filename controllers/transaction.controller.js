@@ -89,7 +89,7 @@ const transactionCtrl = {
     // 관리자 왼쪽 메뉴 「결제완료」「취소요청」 옆 건수(해담수산 요청 2026-11-23).
     //   그 상태에 남아 있는 주문 수다 — 다른 상태로 옮기면 줄어든다. 조건은 목록의 그 메뉴와 같다
     //   (기간·검색 없이 연 목록의 「전체 n건」 과 같은 수). 화면이 1분마다 부르므로 COUNT 두 번만 한다.
-    //   세는 식은 utils.js/order-counts.js 한 곳 — 새 주문 알림톡의 건수도 같은 식을 쓴다(2026-12-15).
+    //   세는 식은 utils.js/order-counts.js 한 곳 — 새 주문 알림의 건수도 같은 식을 쓴다(2026-12-15).
     menuCounts: async (req, res, next) => {
         try {
             const decode_user = checkLevel(req.cookies?.token, 10);

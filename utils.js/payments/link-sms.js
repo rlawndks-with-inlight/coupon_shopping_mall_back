@@ -1,7 +1,7 @@
 'use strict';
 // 링크결제 문자(2026-12-23) — 손님이 적은 번호로 결제 링크를 보낸다.
 //
-// 보내는 곳: 보내자(bonaeja) 문자 API, 우리 플랫폼 계정 하나(새 주문 알림톡과 같은 계정·발신번호, .env BONAEJA_ALIM_*).
+// 보내는 곳: 보내자(bonaeja) 문자 API, 우리 플랫폼 계정 하나(새 주문 알림과 같은 계정·발신번호, .env BONAEJA_ALIM_*).
 //
 // 지키는 것
 //   · 문자가 안 가도 결제는 그대로 된다. 여기서 나는 오류는 전부 결과값으로 돌려주고, 화면에는 QR·링크 복사가 늘 있다.
@@ -15,7 +15,7 @@ import 'dotenv/config';
 import { readPool, writePool } from '../../config/db-pool.js';
 import { hasColumn } from '../query-util.js';
 import { blindIndex } from '../crypto-util.js';
-import { 휴대폰정리, 휴대폰인가 } from '../alimtalk.js';
+import { 휴대폰정리, 휴대폰인가 } from '../order-alert.js';
 import { 손님아이피 } from '../util.js';
 import logger from '../winston/index.js';
 
