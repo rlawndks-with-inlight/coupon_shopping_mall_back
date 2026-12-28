@@ -351,7 +351,7 @@ const shopCtrl = {
 
             //결제모듈처리 (포스페이(41)는 활성 결제수단별 옵션으로 분리 — 구매자가 수단 선택)
             // 규칙은 utils.js/payments/forspay-allowed.js 결제수단목록 한 곳 — 주문서용 paymentMethods 와 같이 쓴다.
-            data['pay_link'] = 결제링크설정(data?.payment_modules);   // 아래 줄이 설정 칸을 지우기 전에 읽는다
+            data['pay_link'] = await 결제링크설정(decode_dns?.id, data?.payment_modules);   // 아래 줄이 설정 칸을 지우기 전에 읽는다
             data['payment_modules'] = 결제수단목록(data?.payment_modules, forspayAllowedMethodIds);
 
             //상품카테고리처리 (단계 이행 dual-mode)

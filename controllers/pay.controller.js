@@ -718,7 +718,7 @@ const payCtrl = {
         agent_amount,
         have_brother
       } = req.body;
-      // 링크결제는 관리자 「결제 링크 보내기」에서만 만든다(2026-12-28). 예전 주문서를 열어 둔 화면이 보내오면,
+      // 링크결제는 관리자 「링크결제」에서만 만든다(2026-12-28). 예전 주문서를 열어 둔 화면이 보내오면,
       // 아래의 「모르는 수단이면 신용카드」로 넘어가 엉뚱한 결제창이 뜨지 않게 주문을 만들기 전에 거절한다.
       if (pay_method === 'link') return response(req, res, -100, "이 쇼핑몰에서 사용할 수 없는 결제수단입니다.", false);
 
@@ -2268,11 +2268,11 @@ async function getForspayCreds(brand_id) {
     }
   } catch (e) { method_provider = {}; }
   // MID별 웹훅 서명키: forspay_config.sign_keys = { "<mid>": "<sign_key>", ... } (포스페이가 결제모듈 단위로 관리)
-  let sign_keys = {}, link_on = false;
+  let sign_keys = {}, link_on = true;
   try {
     const cfg = m.forspay_config ? JSON.parse(m.forspay_config) : {};
     sign_keys = cfg?.sign_keys || {};
-    link_on = cfg?.methods?.link?.enabled === true;   // 링크결제 권한이 있는 키를 넣고 켠 몰(관리자 「결제 링크 보내기」)
+    link_on = cfg?.methods?.link?.enabled !== false;   // 관리자 「링크결제」를 끄지 않은 몰. 키에 권한이 없으면 링크를 만들 때 포스페이가 거절한다
   } catch (e) { sign_keys = {}; }
   return { app_key: m.pay_key, pg_provider_id: m.mid, sign_key: m.tid, sign_keys, method_provider, link_on };
 }

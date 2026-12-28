@@ -1,7 +1,7 @@
 'use strict';
 // 포스페이 결제 링크(2026-12-23) — 만들기 · 상태 확인 · 닫기 · 결제 반영.
 //
-// 지금은 관리자 「결제 링크 보내기」(merchant-link.js, controllers/pay_link.controller.js)만 링크를 만든다.
+// 지금은 관리자 「링크결제」(merchant-link.js, controllers/pay_link.controller.js)만 링크를 만든다.
 // 링크마다 주문이 없고 pay_ord 가 MLINK<번호> 이며, 결제되면 merchant_pay_links 를 바꾼다(링크결제반영).
 //
 // 링크와 우리 기록은 forspay_payment_links 로 잇는다. 포스페이는 링크마다 자기 주문번호(FPLINK…)를 쓴다.

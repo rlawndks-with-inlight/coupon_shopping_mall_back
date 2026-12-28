@@ -85,7 +85,7 @@ router.use("/merchant-application", merchantApplicationRoutes);
 router.use("/excel-logs", excelLogRoutes);
 // 새 주문 알림(문자) — 가맹점 관리자가 자기 몰 것만(2026-12-28)
 router.use("/order-alert", orderAlertRoutes);
-// 결제 링크 보내기 — 가맹점 관리자가 자기 몰 것만(2026-12-28)
+// 링크결제 — 가맹점 관리자가 자기 몰 것만(2026-12-28)
 router.use("/pay-links", payLinkRoutes);
 
 //user

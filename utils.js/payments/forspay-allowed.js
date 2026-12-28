@@ -1,6 +1,7 @@
 'use strict';
+import crypto from "crypto";
 import { redisClient } from "../../config/redis-client.js";
-import { getAvailability, FORSPAY_METHODS } from "./forspay.js";
+import { getAvailability, listPaymentLinks, FORSPAY_METHODS } from "./forspay.js";
 import { invalidateShopSettingCache } from "../cache.js";
 import logger from "../winston/index.js";
 import { getPayType } from "../util.js";
@@ -172,13 +173,58 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
         }));
 });
 
-// ── 관리자 「결제 링크 보내기」를 쓸 수 있는 몰인가 ──────────────────────────────────
+// ── 관리자 「링크결제」를 쓸 수 있는 몰인가 ──────────────────────────────────
 // 링크결제는 손님이 고르는 결제수단이 아니라 관리자가 만드는 링크다(2026-12-28) — 위 결제수단 목록에는 넣지 않는다.
-// 결제모듈에서 켠 몰(forspay_config.methods.link.enabled)만. 링크결제 권한이 있는 결제키가 필요한데 ping 으로는 알 수 없어 사람이 켠다.
-//   반환: { sms, mail } 링크를 문자·메일로 보낼 수 있는가(보내기 화면과 개인정보처리방침이 본다) · 아니면 null
-export const 결제링크설정 = (rows = []) => {
-    const m = (rows || []).filter((r) => r?.trx_type == 41).sort((a, b) => Number(b.id) - Number(a.id))[0];   // getForspayCreds 와 같은 줄
+// 결제키에 링크결제 권한이 있으면 저절로 켜진다. 결제모듈에서 끈 몰(forspay_config.methods.link.enabled=false)만 빼고.
+//   권한은 ping 에 없다. 링크 목록 조회(읽기)가 되면 있고, 951(권한 없음)·1000(기능 꺼짐)이면 없다 — 2026-12-28 몰 8곳에서 확인.
+//   손님 화면을 만드는 응답에서 부르므로 포스페이를 기다리지 않는다: 마지막에 안 값을 바로 쓰고, 오래됐으면 뒤에서 다시 묻는다.
+//   결제키마다 따로 적는다 — 키를 바꾸면 새로 묻는다.
+export const 링크권한다시초 = 600;
+const 링크권한보관초 = 30 * 86400;
+const 링크권한기억 = new Map();   // Redis 를 못 쓸 때만
+const 링크권한키 = (brandId, app_key) => `forspay:link_perm:${Number(brandId) || 0}:${crypto.createHash('sha256').update(String(app_key)).digest('hex').slice(0, 16)}`;
+const 적힌값 = async (k) => {
+    try { return redisClient?.isOpen ? await redisClient.get(k) : 링크권한기억.get(k) ?? null; } catch (e) { return null; }
+};
+const 적기 = async (k, v, EX) => {
+    if (redisClient?.isOpen) await redisClient.set(k, v, { EX }); else 링크권한기억.set(k, v);
+};
+// 포스페이에 묻는다. true·false, 모르면 null(통신 장애·점검 — 아는 값을 바꾸지 않는다)
+const 링크권한묻기 = async (app_key) => {
+    try { await listPaymentLinks({ app_key, page_size: 1 }); return true; }
+    catch (e) { return [951, 1000].includes(Number(e?.response?.data?.code)) ? false : null; }
+};
+const 링크권한다시확인 = async (brandId, app_key, 전) => {
+    const k = 링크권한키(brandId, app_key), 확인중 = `${k}:asking`;
     try {
-        return m?.pay_key && JSON.parse(m.forspay_config || '{}')?.methods?.link?.enabled === true ? { sms: 문자설정됨(), mail: 손님메일설정됨() } : null;
-    } catch (e) { return null; }
+        if (redisClient?.isOpen) { if (!(await redisClient.set(확인중, '1', { NX: true, EX: 30 }))) return; }
+        else if (Date.now() - (링크권한기억.get(확인중) || 0) < 30000) return; else 링크권한기억.set(확인중, Date.now());
+        const 지금 = await 링크권한묻기(app_key);
+        if (지금 === null) return;   // 30초 뒤에 다시 묻는다
+        await 적기(k, JSON.stringify({ ok: 지금, at: Date.now() }), 링크권한보관초);
+        if (redisClient?.isOpen) await redisClient.del(확인중); else 링크권한기억.delete(확인중);
+        if (지금 !== 전) {
+            await invalidateShopSettingCache(brandId);   // 메뉴가 바로 생기거나 사라지게
+            logger.info(`[링크결제] 결제키 권한 ${지금 ? '있음' : '없음'} brand_id=${brandId}`);
+        }
+    } catch (e) { logger.error(`[링크결제] 권한 확인 실패 brand_id=${brandId}: ${e?.message || e}`); }
+};
+export const 링크권한읽기 = async (brandId, app_key) => {
+    if (!app_key) return false;
+    let 값 = null;
+    try { 값 = JSON.parse((await 적힌값(링크권한키(brandId, app_key))) || 'null'); } catch (e) { 값 = null; }
+    const 전 = 값 ? 값.ok === true : null;
+    if (!값 || !(Date.now() - Number(값.at) < 링크권한다시초 * 1000)) 링크권한다시확인(brandId, app_key, 전);   // 기다리지 않는다
+    return 전;
+};
+//   반환: { sms, mail } 링크를 문자·메일로 보낼 수 있는가(보내기 화면과 개인정보처리방침이 본다) · 쓸 수 없으면 null
+export const 결제링크설정 = async (brandId, rows = []) => {
+    const m = (rows || []).filter((r) => r?.trx_type == 41).sort((a, b) => Number(b.id) - Number(a.id))[0];   // getForspayCreds 와 같은 줄
+    if (!m?.pay_key) return null;
+    let 켬;
+    try { 켬 = JSON.parse(m.forspay_config || '{}')?.methods?.link?.enabled; } catch (e) { 켬 = undefined; }
+    if (켬 === false) return null;
+    const 권한 = await 링크권한읽기(brandId, m.pay_key);
+    // 아직 모를 때(처음 묻는 중)는 사람이 켜 둔 몰만 보여 준다
+    return 권한 === true || (권한 === null && 켬 === true) ? { sms: 문자설정됨(), mail: 손님메일설정됨() } : null;
 };
