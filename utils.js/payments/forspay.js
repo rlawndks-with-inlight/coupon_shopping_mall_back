@@ -46,11 +46,6 @@ export const FORSPAY_METHODS = [
     { key: 'samsungpay',   label: '삼성페이',        desc: '삼성페이로 결제합니다.',                                pg_method_id: 3, route: null, pending: true },
     // 라인페이는 맨 뒤 — 이 배열 순서가 곧 주문서 결제수단 순서다(포스페이는 순서를 주지 않는다). 2026-10-14 사장님 요청.
     { key: 'linepay',      label: '라인페이',        desc: '라인페이로 간편하게 결제합니다.',                        pg_method_id: 5, foreign_method: 'linepay' },
-    // 링크결제 — 결제창을 바로 열지 않고 결제 주소를 손님에게 준다(2026-12-23, utils.js/payments/forspay-link.js).
-    //   포스페이 결제창 수단이 아니라 별도 API(/payment-links)다. 키에 payment_link 권한이 있어야 해서,
-    //   결제모듈에서 켠 몰(forspay_config.methods.link.enabled)에만 보인다 — ping 으로는 권한을 알 수 없다.
-    //   링크 안에서 손님이 카드 등을 고르므로 대분류는 카드(0)로 두어, 카드가 막힌 몰에서는 함께 숨는다.
-    { key: 'link',         label: '링크결제',        desc: '결제 링크를 받아 휴대폰으로 결제하거나, 결제할 분에게 보냅니다.', pg_method_id: 0, optIn: true },
 ];
 export const getForspayMethod = (key) => FORSPAY_METHODS.find((m) => m.key === String(key || '')) || null;
 
@@ -140,13 +135,14 @@ export const getCancelRecords = async ({ app_key, base = FORSPAY_API_BASE, ord_n
 };
 
 // 거래 취소 (POST /api/v1/transactions/{ord_num}/cancel). amount 생략 시 전액취소.
-export const cancelTransaction = async ({ app_key, base = FORSPAY_API_BASE, ord_num, amount } = {}) => {
+//   timeout(ms): 0 이면 끊지 않는다(예전 동작). 끊었을 때는 부르는 쪽이 취소 기록을 다시 보고 정해야 한다.
+export const cancelTransaction = async ({ app_key, base = FORSPAY_API_BASE, ord_num, amount, timeout = 0 } = {}) => {
     const body = {};
     if (amount !== undefined && amount !== null && String(amount).trim() !== '') body.amount = parseInt(amount, 10);
     const { data } = await axios.post(
         `${base}/api/v1/transactions/${encodeURIComponent(ord_num)}/cancel`,
         body,
-        { headers: authHeaders(app_key) }
+        { headers: authHeaders(app_key), timeout }
     );
     return data;
 };

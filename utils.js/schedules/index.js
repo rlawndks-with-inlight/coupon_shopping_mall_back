@@ -42,7 +42,7 @@ const scheduleIndex = () => {
     await langProcess();
   });
 
-  // 링크결제 확인 — 1분마다. 손님이 기다리는 화면을 닫았거나 다른 사람이 결제한 주문을 결제완료로 바꾼다(2026-12-23).
+  // 링크결제 확인 — 1분마다. 관리자가 보낸 결제 링크가 결제되면 결제완료로 바꾼다(2026-12-23).
   // 정리 작업(30분마다 0초)과 겹치지 않게 20초에 돈다.
   schedule.scheduleJob("20 * * * * *", async function () {
     if (!isLeaderInstance()) return;

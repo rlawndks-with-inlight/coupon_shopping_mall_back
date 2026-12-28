@@ -57,10 +57,10 @@ export const 사용포인트몫 = async (trans_id, use_point, ratio = 1) => {
 // 같은 주문의 취소를 한 번에 하나만 돌린다(MySQL GET_LOCK — 서버 프로세스가 여럿이어도 걸린다).
 // 관리자가 두 탭에서, 또는 서로 다른 idem_key 로 동시에 누르면 둘 다 '남은 수량'을 통과해
 // PG 환불이 두 번 나갈 수 있었다. 잠금을 못 잡으면 null 을 돌려준다(기다리지 않는다).
-export const withCancelLock = async (trans_id, fn) => {
-    const tid = Number(trans_id) || 0;
+export const withCancelLock = (trans_id, fn) => 이름잠금(`shopgo:cancel:${Number(trans_id) || 0}`, fn);
+// 주문이 아닌 것(관리자 결제 링크)도 같은 방식으로 잠근다.
+export const 이름잠금 = async (이름, fn) => {
     const conn = await writePool.getConnection();
-    const 이름 = `shopgo:cancel:${tid}`;
     let 잡음 = false;
     try {
         const [[r]] = await conn.query(`SELECT GET_LOCK(?, 0) AS ok`, [이름]);

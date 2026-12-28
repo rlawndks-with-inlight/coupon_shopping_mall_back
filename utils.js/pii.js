@@ -19,6 +19,11 @@ export const PII_FIELDS = {
         enc: ['buyer_name', 'buyer_phone', 'addr', 'detail_addr', 'receiver', 'receiver_phone'],
         idx: { buyer_name: 'buyer_name_idx', buyer_phone: 'buyer_phone_idx' },
     },
+    // 관리자가 보낸 결제 링크(2026-12-28) — 손님 이름·휴대폰
+    merchant_pay_links: {
+        enc: ['buyer_name', 'phone', 'email', 'memo'],
+        idx: {},
+    },
     user_addresses: {
         enc: ['addr', 'detail_addr', 'receiver', 'phone'],
         idx: {},

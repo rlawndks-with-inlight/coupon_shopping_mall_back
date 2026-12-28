@@ -5,6 +5,7 @@ import { invalidateShopSettingCache } from "../cache.js";
 import logger from "../winston/index.js";
 import { getPayType } from "../util.js";
 import { 문자설정됨 } from "./link-sms.js";
+import { 손님메일설정됨 } from "../mail.js";
 
 // 포스페이 계정이 지금 쓸 수 있는 결제 '대분류'(0 카드 · 1 계좌이체 · 3 간편결제 · 5 해외결제) 저장값.
 // shop.controller 가 주문서 결제수단을 거를 때 읽고, pay.controller 가 결제창 열기에 실패하면 다시 확인한다.
@@ -156,8 +157,6 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
             // 세부 수단: 간편결제는 route, 해외결제는 foreign_method 가 sub_methods.available 에 있어야 한다.
             if (!결제가능(allowedIds, m)) return false;
             const mc = methodsCfg[m.key];
-            // 링크결제처럼 새 키가 있어야 되는 수단은 결제모듈에서 켠 몰에만(설정이 없으면 숨김)
-            if (m.optIn) return mc?.enabled === true;
             if (mc && typeof mc.enabled !== 'undefined') return !!mc.enabled;
             return !m.pending;
         })
@@ -170,6 +169,16 @@ export const 결제수단목록 = (rows = [], allowedIds = null) => (rows || [])
             title: m.label,                                   // 접두어 없이 수단명만
             description: m.desc || '포스페이로 결제합니다.',   // 수단별 안내 문구
             pay_method: m.key,
-            ...(m.key === 'link' ? { sms: 문자설정됨() } : {}),   // 링크를 문자로도 보내 주는가(주문서가 번호 칸을 보일지)
         }));
 });
+
+// ── 관리자 「결제 링크 보내기」를 쓸 수 있는 몰인가 ──────────────────────────────────
+// 링크결제는 손님이 고르는 결제수단이 아니라 관리자가 만드는 링크다(2026-12-28) — 위 결제수단 목록에는 넣지 않는다.
+// 결제모듈에서 켠 몰(forspay_config.methods.link.enabled)만. 링크결제 권한이 있는 결제키가 필요한데 ping 으로는 알 수 없어 사람이 켠다.
+//   반환: { sms, mail } 링크를 문자·메일로 보낼 수 있는가(보내기 화면과 개인정보처리방침이 본다) · 아니면 null
+export const 결제링크설정 = (rows = []) => {
+    const m = (rows || []).filter((r) => r?.trx_type == 41).sort((a, b) => Number(b.id) - Number(a.id))[0];   // getForspayCreds 와 같은 줄
+    try {
+        return m?.pay_key && JSON.parse(m.forspay_config || '{}')?.methods?.link?.enabled === true ? { sms: 문자설정됨(), mail: 손님메일설정됨() } : null;
+    } catch (e) { return null; }
+};

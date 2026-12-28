@@ -1,31 +1,30 @@
 'use strict';
-// 링크결제(2026-12-23) — 손님이 주문서에서 「링크결제」를 고르면 결제창을 여는 대신 결제 주소를 준다.
+// 포스페이 결제 링크(2026-12-23) — 만들기 · 상태 확인 · 닫기 · 결제 반영.
 //
-// 흐름
-//   1. 주문을 결제대기로 저장하고 포스페이에 링크를 만든다(링크만들기). 주소는 그때 한 번만 온다 — 저장하지 않고 화면에 준다.
-//   2. 손님이 휴대폰으로 열거나 다른 사람에게 보내 결제한다.
-//   3. 결제되면 주문을 결제완료로 바꾼다. 아는 길이 셋이고 어느 쪽이 먼저 와도 한 번만 반영된다.
-//        · 기다리는 화면이 몇 초마다 묻는다(링크상태)   · 1분마다 도는 정기 확인(링크정기확인)   · 포스페이 통지(forspayCallback)
+// 지금은 관리자 「결제 링크 보내기」(merchant-link.js, controllers/pay_link.controller.js)만 링크를 만든다.
+// 링크마다 주문이 없고 pay_ord 가 MLINK<번호> 이며, 결제되면 merchant_pay_links 를 바꾼다(링크결제반영).
 //
-// 우리 주문과 포스페이 링크는 forspay_payment_links 로 잇는다. 포스페이는 링크마다 자기 주문번호(FPLINK…)를 쓴다 —
-// 결제가 확정되면 그 번호를 transactions.pay_link_ord 에 적고, 취소·환불·대조는 결제주문번호()로 그 번호를 쓴다(pay-group.js).
+// 링크와 우리 기록은 forspay_payment_links 로 잇는다. 포스페이는 링크마다 자기 주문번호(FPLINK…)를 쓴다.
+// 결제된 것을 아는 길이 셋이고 어느 쪽이 먼저 와도 한 번만 반영된다.
+//   · 관리자가 목록을 볼 때(링크상태)   · 1분마다 도는 정기 확인(링크정기확인)   · 포스페이 통지(forspayCallback)
 //
 // 결제에 실패하면 포스페이가 링크를 닫고 새 링크를 스스로 만든다(최대 3번째까지, parent_link_id 로 이어진다).
-// 새 링크의 주소는 우리에게 오지 않는다 — 손님은 결제하던 화면에서 다시 시도하거나, 우리 화면에서 「새 링크 받기」를 누른다.
+// 새 링크의 주소는 우리에게 오지 않는다 — 손님은 결제하던 화면에서 다시 시도하거나, 관리자가 다시 보낸다.
+//
+// 2026-12-28 까지는 손님도 주문서에서 링크결제를 고를 수 있었다(사장님 결정으로 뺐다). 그때 만든 링크는 pay_ord 가 주문번호다.
+//   그 주문들의 결제 반영·취소·대조가 되도록 주문 쪽 분기(transactions.pay_link_ord)는 남겨 둔다.
 //
 // 돈이 움직였는지는 언제나 거래 조회 + settleForspayTransaction 이 정한다. 링크 상태(paid)는 물어볼 때를 알려 줄 뿐이다.
 import crypto from 'crypto';
 import { writePool } from '../../config/db-pool.js';
 import { hasColumn } from '../query-util.js';
-import { withCancelLock } from '../cancel.js';
 import { 우리결제번호 } from '../pay-group.js';
+import { 가맹점머리, 가맹점링크인가, 가맹점결제반영 } from './merchant-link.js';
 import { createPaymentLink, getPaymentLink, listPaymentLinks, cancelPaymentLink, getTransaction } from './forspay.js';
 import { logTrx } from '../trx-log.js';
 import logger from '../winston/index.js';
 import { errText } from '../util.js';
 
-export const 링크유효분 = 30;        // 재고를 잡아 두는 시간이기도 하다. 버려진 결제대기 정리(60분)보다 짧아야 한다.
-export const 링크발급최대 = 5;       // 한 주문에 우리가 만들어 주는 링크 수(포스페이가 자동으로 만든 것은 세지 않는다)
 const 시도최대 = 3;                  // 포스페이가 실패 뒤 자동으로 이어 주는 횟수(문서)
 const 열린상태 = ['created', 'sent', 'opened'];
 const 결제됨단계 = (trx) => Number(trx?.trx_status) >= 5 || Number(trx?.trx_status) === 1;
@@ -33,13 +32,6 @@ const 쉬기 = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 표·칸이 준비됐는가(마이그레이션 2026-12-23). 아니면 링크결제만 막히고 나머지는 그대로 돈다.
 export const 링크준비됨 = () => hasColumn('transactions', 'pay_link_ord');
-
-// 기다리는 화면이 이 주문의 링크를 다룰 자격. 주문을 만든 응답에만 실린다 — 주문번호만 안다고 남의 링크를 닫거나 다시 받지 못하게.
-export const 링크토큰 = (pay_ord) => crypto.createHmac('sha256', String(process.env.JWT_SECRET ?? '')).update(`paylink:${pay_ord}`).digest('hex').slice(0, 40);
-export const 링크토큰맞나 = (pay_ord, token) => {
-    const a = Buffer.from(링크토큰(pay_ord)); const b = Buffer.from(String(token ?? ''));
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-};
 
 // 포스페이 시각(ISO, +09:00) → DB 에 넣는 한국 시각
 const 한국시각 = (iso) => {
@@ -98,16 +90,15 @@ export const 링크주문인가 = async (trx) => {
 };
 
 // ── 만들기 ──────────────────────────────────────────────────────────────────
-// 반환: { url, remain_sec, issue }. issue = 이 주문의 몇 번째 링크인가(화면이 자기 링크가 아직 최신인지 본다). 실패하면 던진다(부르는 쪽이 주문을 정리한다).
-export const 링크만들기 = async ({ app_key, brand_id, pay_ord, amount, item_name, buyer_name }) => {
+// 반환: { url, remain_sec, issue }. issue = 이 번호로 만든 몇 번째 링크인가. 실패하면 던진다(부르는 쪽이 주문을 정리한다).
+export const 링크만들기 = async ({ app_key, brand_id, pay_ord, amount, item_name, buyer_name, expires_minutes }) => {
     const 있던것 = (await 링크들(pay_ord)).filter((r) => !r.parent_link_id).length;
-    if (있던것 >= 링크발급최대) { const e = new Error('링크 발급 횟수 초과'); e.횟수초과 = true; throw e; }
     // 통신이 끊겼을 때 같은 열쇠로 다시 보내면 처음 만든 링크를 그대로 돌려준다(24시간) — 링크가 두 개 생기지 않는다
     const idempotency_key = `${pay_ord}-${있던것 + 1}-${crypto.randomBytes(4).toString('hex')}`;
     let l = null;
     for (let 번 = 1; ; 번++) {
         try {
-            l = await createPaymentLink({ app_key, amount, item_name, buyer_name, expires_minutes: 링크유효분, idempotency_key });
+            l = await createPaymentLink({ app_key, amount, item_name, buyer_name, expires_minutes, idempotency_key });
             break;
         } catch (e) {
             const 다시해볼것 = !e?.response || [990, 1003].includes(오류코드(e));
@@ -125,18 +116,19 @@ export const 링크만들기 = async ({ app_key, brand_id, pay_ord, amount, item
         throw e;
     }
     const 남음 = Math.round((Date.parse(l.expires_at) - Date.now()) / 1000);
-    return { url: l.url, remain_sec: 남음 > 0 && 남음 <= 링크유효분 * 60 ? 남음 : 링크유효분 * 60, issue: 있던것 + 1 };
+    return { url: l.url, remain_sec: 남음 > 0 && 남음 <= expires_minutes * 60 ? 남음 : expires_minutes * 60, issue: 있던것 + 1 };
 };
 
 // ── 확인 ────────────────────────────────────────────────────────────────────
-// 포스페이 조회 한도는 키마다 분당 60회이고 결제창 열기·대조도 같은 키를 쓴다. 링크 확인은 몰 전체에서 분당 15회쯤만 쓴다:
-// 열린 링크가 2개까지는 10초마다, 그보다 많으면 그만큼 뜸하게. 여러 화면·프로세스가 동시에 와도 한 번만 묻는다(칸을 먼저 바꾼 쪽).
+// 포스페이 조회 한도는 키마다 분당 60회이고 결제창 열기·대조도 같은 키를 쓴다. 관리자가 목록을 볼 때 묻는 간격:
+// 보낸 지 한 시간 안이면 10초마다(열린 새 링크가 많으면 그만큼 뜸하게), 지났으면 30초마다. 여러 화면·프로세스가 함께 물어도 한 번만 묻는다.
 const 물을차례 = async (row, 강제) => {
     let 간격 = 0;
     if (!강제) {
         const [[c]] = await writePool.query(
-            `SELECT COUNT(*) AS n FROM forspay_payment_links WHERE brand_id=? AND status IN (?) AND expires_at > NOW()`, [row.brand_id, 열린상태]);
-        간격 = Math.max(10, (Number(c?.n) || 0) * 4);
+            `SELECT COUNT(*) AS n, IFNULL(SUM(id=?), 0) AS 새것 FROM forspay_payment_links
+              WHERE brand_id=? AND status IN (?) AND expires_at > NOW() AND created_at > NOW() - INTERVAL 1 HOUR AND pay_ord LIKE '${가맹점머리}%'`, [row.id, row.brand_id, 열린상태]);
+        간격 = Number(c?.새것) > 0 ? Math.max(10, Number(c.n) * 4) : 30;
     }
     const [r] = await writePool.query(
         `UPDATE forspay_payment_links SET checked_at=NOW() WHERE id=? AND (?=0 OR checked_at IS NULL OR checked_at < NOW() - INTERVAL ? SECOND)`,
@@ -157,6 +149,11 @@ const 이어진링크 = async (row, { app_key, 물어 }) => {
 
 // 결제된 링크를 주문에 반영한다. 반영됐거나 더 할 일이 없으면 true.
 export const 링크결제반영 = async (row, { app_key, 정산, txn = null }) => {
+    if (가맹점링크인가(row.pay_ord)) {   // 관리자가 보낸 링크 — 바꿀 주문이 없다
+        const 됨 = await 가맹점결제반영(row, { app_key, txn });
+        if (됨) await 끝냄(row);
+        return 됨;
+    }
     const [[trx]] = await writePool.query(
         `SELECT * FROM transactions WHERE ord_num=? AND IFNULL(is_cancel,0)=0 ORDER BY id DESC LIMIT 1`, [row.pay_ord]);
     if (!trx) { logger.error(`[링크결제] 결제됐는데 주문이 없음 link=${row.link_ord} pay_ord=${row.pay_ord} — 확인 필요`); return false; }
@@ -221,21 +218,13 @@ export const 링크상태 = async (trx, { app_key, 정산, 강제 = false } = {}
     return { ...공통, state: 지금.cancel_reason === 'payment_failed' ? 'failed' : 'closed' };
 };
 
-// 문자로 (다시) 보내도 되는 링크인가 — 우리가 준 마지막 링크가 아직 열려 있을 때만. 포스페이에는 묻지 않는다(기다리는 화면이 계속 묻고 있다).
-//   반환: { issue, remain_sec } · 보내면 안 되면 null
-export const 보낼링크 = async (trx) => {
-    if (Number(trx?.trx_status) !== 0 || Number(trx?.is_cancel_trans) === 1) return null;
-    const 우리것 = (await 링크들(우리결제번호(trx))).filter((r) => !r.parent_link_id);
-    const 끝 = 우리것[우리것.length - 1];
-    return 끝 && 열린상태.includes(끝.status) && Number(끝.남은초) >= 60 ? { issue: 우리것.length, remain_sec: Number(끝.남은초) } : null;
-};
-
-// ── 닫기 · 다시 받기 ─────────────────────────────────────────────────────────
+// ── 닫기 ────────────────────────────────────────────────────────────────────
 // 열린 링크를 닫는다. 닫지 못했으면 새로 만들면 안 된다 — 링크 두 개가 살아 있으면 두 번 결제될 수 있다.
 //   반환: { ok: true } · { paid: true } · { ok: false, message }
 const 지금못함 = '링크 상태를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.';
 const 결제중 = '지금 이 링크로 결제가 진행되고 있습니다. 잠시 후 다시 확인해 주세요.';
-const 열린링크닫기 = async (trx, 도구) => {
+//   trx 는 주문 줄. 관리자 링크는 { ord_num: 'MLINK…', brand_id } 만 있으면 된다.
+export const 열린링크닫기 = async (trx, 도구) => {
     const s = await 링크상태(trx, { ...도구, 강제: true });
     if (s.state === 'paid') return { paid: true };
     if (s.state === 'checking') return { ok: false, message: 결제중 };
@@ -257,44 +246,15 @@ const 열린링크닫기 = async (trx, 도구) => {
     }
 };
 
-const 주문다시읽기 = async (id) => (await writePool.query(`SELECT * FROM transactions WHERE id=?`, [id]))[0][0];
-const 잠금중 = '같은 주문을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.';
-const 지난주문 = '결제 시간이 지난 주문입니다. 주문서에서 다시 주문해 주세요.';
-
-// 새 링크 받기 — 앞 링크를 닫고 같은 주문으로 하나 더 만든다
-export const 링크다시받기 = async (trx, { app_key, 정산, amount }) => (await withCancelLock(trx.id, async () => {
-    const 지금 = await 주문다시읽기(trx.id);
-    if (결제됨단계(지금)) return { state: 'paid' };
-    if (Number(지금?.trx_status) !== 0 || Number(지금?.is_cancel_trans) === 1) return { ok: false, message: 지난주문 };
-    const 닫음 = await 열린링크닫기(지금, { app_key, 정산 });
-    if (닫음.paid) return { state: 'paid' };
-    if (!닫음.ok) return 닫음;
-    try {
-        return { state: 'waiting', ...(await 링크만들기({ app_key, brand_id: 지금.brand_id, pay_ord: 우리결제번호(지금), amount, item_name: 지금.item_name, buyer_name: trx.buyer_name })) };
-    } catch (e) {
-        if (e?.횟수초과) return { ok: false, message: '링크를 더 만들 수 없습니다. 주문서에서 다시 주문해 주세요.' };
-        logger.error(`[링크결제] 새 링크 만들기 실패 trans_id=${trx.id}: ${errText(e)}`);
-        return { ok: false, message: '새 링크를 만들지 못했습니다. 잠시 후 다시 시도해 주세요.' };
-    }
-})) ?? { ok: false, message: 잠금중 };
-
-// 그만두기 — 링크를 닫고 주문을 미완료로 정리한다(손님이 다른 결제수단으로 다시 주문하러 간다)
-export const 링크그만두기 = async (trx, { app_key, 정산, 주문정리 }) => (await withCancelLock(trx.id, async () => {
-    const 지금 = await 주문다시읽기(trx.id);
-    if (결제됨단계(지금)) return { state: 'paid' };
-    const 닫음 = await 열린링크닫기(지금, { app_key, 정산 });
-    if (닫음.paid) return { state: 'paid' };
-    if (!닫음.ok) return 닫음;
-    await 주문정리(지금);
-    return { state: 'closed' };
-})) ?? { ok: false, message: 잠금중 };
-
 // ── 정기 확인(1분마다, 대표 프로세스 하나) ────────────────────────────────────
-// 손님이 기다리는 화면을 닫았거나 다른 사람이 결제한 경우를 잡는다. 보는 것:
-//   · 열려 있는 링크            · 결제됐는데 아직 주문에 반영되지 않은 링크(2시간까지, 그 뒤는 3시간마다 도는 대조가 본다)
+// 관리자가 화면을 닫아도 결제가 반영되게 한다. 보는 것:
+//   · 열려 있는 링크            · 결제됐는데 아직 주문에 반영되지 않은 링크(2시간까지, 그 뒤는 3시간마다 도는 대조가 본다.
+//                                 관리자가 보낸 링크는 대조가 보지 않으므로 이틀까지)
 //   · 결제 실패로 닫힌 링크      → 포스페이가 이어 만든 링크를 찾는다
 //   · 닫히거나 만료된 지 10분 된 링크 → 한 번만 더 본다. 카드사 화면에 있던 손님이 뒤늦게 끝내면 닫힌 링크도 결제됨이 된다(문서)
+//   관리자가 보낸 링크는 며칠씩 열려 있다 — 만든 지 한 시간이 지나면 5분에 한 번만 묻고, 손님 주문의 링크를 먼저 본다.
 const 몰별한번최대 = 15;
+const 관리자것식 = `l.pay_ord LIKE '${가맹점머리}%'`;
 let 도는중 = false;
 export const 링크정기확인 = async ({ 정산, 키찾기, 최대 = 40 } = {}) => {
     if (도는중 || !(await 링크준비됨())) return null;
@@ -305,14 +265,14 @@ export const 링크정기확인 = async ({ 정산, 키찾기, 최대 = 40 } = {}
             `SELECT ${열.replace('*', 'l.*').replace('expires_at', 'l.expires_at')},
                     (l.status IN ('expired','cancelled') AND l.closed_at < NOW() - INTERVAL 10 MINUTE) AS 마지막확인
                FROM forspay_payment_links l
-              WHERE l.created_at > NOW() - INTERVAL 2 DAY
-                AND (l.checked_at IS NULL OR l.checked_at < NOW() - INTERVAL 55 SECOND)
+              WHERE COALESCE(l.expires_at, l.created_at) > NOW() - INTERVAL 2 DAY
+                AND (l.checked_at IS NULL OR l.checked_at < NOW() - INTERVAL IF(${관리자것식} AND l.status<>'paid' AND l.created_at < NOW() - INTERVAL 1 HOUR, 290, 55) SECOND)
                 AND ( l.status IN ('created','sent','opened')
-                   OR (l.status='paid' AND l.final_checked=0 AND COALESCE(l.paid_at, l.created_at) > NOW() - INTERVAL 2 HOUR)
+                   OR (l.status='paid' AND l.final_checked=0 AND COALESCE(l.paid_at, l.created_at) > NOW() - INTERVAL IF(${관리자것식}, 48, 2) HOUR)
                    OR (l.status='cancelled' AND l.cancel_reason='payment_failed' AND l.attempt_no < ? AND l.closed_at > NOW() - INTERVAL 40 MINUTE
                        AND NOT EXISTS (SELECT 1 FROM forspay_payment_links c WHERE c.parent_link_id=l.link_id AND c.brand_id=l.brand_id))
                    OR (l.status IN ('expired','cancelled') AND l.final_checked=0 AND l.closed_at < NOW() - INTERVAL 10 MINUTE) )
-              ORDER BY l.checked_at ASC, l.id ASC LIMIT ?`, [시도최대, 최대]);
+              ORDER BY (${관리자것식}) ASC, l.checked_at ASC, l.id ASC LIMIT ?`, [시도최대, 최대]);
         const 몰별 = new Map(), 키들 = new Map();
         for (const r of rows) {
             const n = 몰별.get(r.brand_id) || 0;

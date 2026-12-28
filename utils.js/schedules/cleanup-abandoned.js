@@ -6,8 +6,7 @@ import { logTrx } from "../trx-log.js";
 import { 링크준비됨, 링크살아있음식 } from "../payments/forspay-link.js";
 
 // 결제대기 주문들을 「결제실패/미완료」로 내린다. rows: [{ id, brand_id }]. 반환: 바뀐 건수.
-//   정기 정리와, 손님이 링크결제를 그만둘 때(pay.controller forspayLinkClose)가 같이 쓴다.
-export const 결제대기정리 = async (rows, note, actor = { type: 'system' }) => {
+const 결제대기정리 = async (rows, note, actor = { type: 'system' }) => {
   const ids = (rows ?? []).map((r) => r.id);
   if (ids.length === 0) return 0;
   // ⚠ 표시를 바꾸기 **전에** 재고를 놓아주고 사용 포인트를 돌려준다(applyCancelEffects).

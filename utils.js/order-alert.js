@@ -166,6 +166,36 @@ export const 새주문알림예약 = (trans_id) => {
     setImmediate(() => { 새주문알림(Number(trans_id)).catch(() => { /* 새주문알림은 던지지 않지만 혹시 몰라 */ }); });
 };
 
+// 관리자가 보낸 결제 링크로 결제됐을 때(2026-12-28) — 새 주문 알림을 켠 몰에 같은 번호로 알린다.
+//   쇼핑몰 주문이 아니라서 「신규주문 N건」에 들어가지 않는다. 그래서 금액을 적은 글을 따로 보낸다. 링크 하나에 한 번(ref = L<id>).
+export const 링크결제글 = ({ 몰, 금액, 주소 }) => [
+    `[SHOPGO] ${String(몰 ?? '').replace(/\s+/g, ' ').trim() || '쇼핑몰'}`,
+    `결제 링크 ${수글(금액)}원 결제완료`,
+    `https://${주소}`,
+].join('\n');
+export const 링크결제알림 = async ({ brand_id, id, amount }) => {
+    try {
+        if (!알림준비상태().ready) return 'not_ready';
+        const 설정 = await 설정읽기(brand_id);
+        if (!설정.new_order_on || !설정.phones.length) return 'off';
+        const [[brand]] = await readPool.query(`SELECT name, dns FROM brands WHERE id=?`, [brand_id]);
+        const 글 = 링크결제글({ 몰: brand?.name, 금액: amount, 주소: 관리자주소(brand?.dns) });
+        const 줄 = await 기록잡기({ brand_id, kind: 'pay_link', ref: `L${id}`, 받는번호: 설정.phones, 글 });
+        if (!줄) return 'duplicate';
+        const 결과 = await 문자보내기({ 받는번호: 설정.phones, 글 });
+        await 기록마침(줄, 결과);
+        if (!결과.ok) {
+            logger.error(`[결제 링크 알림] 실패 brand=${brand_id} id=${id}: ${결과.code ?? ''} ${결과.message}`);
+            문자실패알림예약({ 어디: '결제 링크 결제완료 알림', code: 결과.code, message: 결과.message });
+        }
+        return 결과.ok ? 'sent' : 'failed';
+    } catch (e) {
+        logger.error(`[결제 링크 알림] 오류 brand=${brand_id} id=${id}: ${e?.sqlMessage || e?.message || e}`);
+        return 'error';
+    }
+};
+export const 링크결제알림예약 = (것) => { setImmediate(() => { 링크결제알림(것).catch(() => { /* 던지지 않지만 혹시 몰라 */ }); }); };
+
 // 시험 문자 — 설정 화면의 「시험 문자 보내기」. 실제로 나갈 글에 그 몰의 지금 건수를 넣어 그 몰의 받을 번호로 보낸다.
 export const 시험알림 = async ({ brand_id, created_by }) => {
     const 준비 = 알림준비상태();

@@ -37,6 +37,7 @@ import phoneRegistrationCtrl from './phone_registration.controller.js';
 import merchantApplicationCtrl from './merchant_application.controller.js';
 import excelLogCtrl from './excel_log.controller.js';
 import orderAlertCtrl from './order_alert.controller.js';
+import payLinkCtrl from './pay_link.controller.js';
 
 export {
     brandCtrl,
@@ -76,4 +77,5 @@ export {
     merchantApplicationCtrl,
     excelLogCtrl,
     orderAlertCtrl,
+    payLinkCtrl,
 };

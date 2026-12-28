@@ -45,20 +45,6 @@ router
 router
     .route('/forspay/fail-reason')
     .post(payCtrl.forspayFailReason);
-// 링크결제(2026-12-23) — 기다리는 화면이 쓴다. 상태 묻기 · 새 링크 받기 · 그만두기
-router
-    .route('/forspay/link/status')
-    .post(payCtrl.forspayLinkStatus);
-router
-    .route('/forspay/link/reissue')
-    .post(payCtrl.forspayLinkReissue);
-router
-    .route('/forspay/link/close')
-    .post(payCtrl.forspayLinkClose);
-// 결제 링크를 문자로 (다시) 보내기 — 주문을 만들 때와 새 링크를 받을 때는 서버가 알아서 보낸다
-router
-    .route('/forspay/link/sms')
-    .post(payCtrl.forspayLinkSms);
 router
     .route('/:trx_type')
     .post(payCtrl.ready);
