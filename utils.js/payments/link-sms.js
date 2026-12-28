@@ -7,7 +7,7 @@
 //   · 문자가 안 가도 결제는 그대로 된다. 여기서 나는 오류는 전부 결과값으로 돌려주고, 화면에는 QR·링크 복사가 늘 있다.
 //   · 우리 번호로 엉뚱한 글이나 주소가 나가지 않게 한다. 글은 DB 값과 서버가 계산한 금액으로만 만든다.
 //     손님이 적은 글자는 주문자 이름의 첫 글자·끝 글자뿐이고, 링크는 우리가 만들어 준 것(주소서명)만 보낸다.
-//   · 같은 사람에게 계속 보내지 못하게 주문·번호·접속한 곳·몰마다 횟수를 센다(pay_link_sms). 번호는 해시로만 남긴다.
+//   · 같은 사람에게 계속 보내지 못하게 주문마다, 그 몰의 번호마다 횟수를 센다(pay_link_sms). 번호는 해시로만 남긴다.
 //   · code 100 은 「보내자가 받았다」까지다. 실제로 도착했는지는 알려 주지 않는다 — 화면도 「도착」이라고 하지 않는다.
 import crypto from 'crypto';
 import axios from 'axios';
@@ -20,7 +20,9 @@ import { 손님아이피 } from '../util.js';
 import logger from '../winston/index.js';
 
 const 기다림 = 5000;   // 주문 응답 안에서 보낸다 — 보내자가 늦으면 여기서 끊고 화면으로 넘어간다
-export const 문자한도 = { 주문: 6, 번호한시간: 5, 번호하루: 10, 접속하루: 30, 몰하루: 300 };
+// 24시간 기준. 몰마다 따로 센다 — 다른 몰에서 받은 문자는 더하지 않는다.
+// 몰 전체 한도와 접속 주소(IP) 한도는 두지 않는다(2026-12-28): 주문이 많은 몰이나 같은 접속 주소를 쓰는 손님들이 막히면 안 된다.
+export const 문자한도 = { 주문: 100, 번호: 100 };
 const 다시보내기간격 = 20;   // 초. 같은 링크를 같은 번호로 — 단추를 두 번 눌러도 한 통만
 
 // 문자를 보낼 수 있는 설정인가. LINK_SMS=off 로 끄면 번호 칸이 사라지고 QR·링크 복사만 남는다.
@@ -83,17 +85,15 @@ const 자리잡기 = async ({ brand_id, pay_ord, issue, phone_key, ip_key }) => 
         `INSERT INTO pay_link_sms (brand_id, pay_ord, issue, phone_key, ip_key) VALUES (?,?,?,?,?)`, [brand_id, pay_ord, issue, phone_key, ip_key]);
     const id = 넣음.insertId;
     const [[n]] = await writePool.query(
-        `SELECT SUM(pay_ord=?) AS 주문, SUM(phone_key=?) AS 번호하루, SUM(phone_key=? AND created_at > NOW() - INTERVAL 1 HOUR) AS 번호한시간,
-                SUM(ip_key<>'' AND ip_key=?) AS 접속하루, SUM(brand_id=?) AS 몰하루,
+        `SELECT SUM(pay_ord=?) AS 주문, SUM(phone_key=?) AS 번호,
                 SUM(pay_ord=? AND issue=? AND phone_key=? AND result<>'failed' AND created_at > NOW() - INTERVAL ? SECOND) AS 방금
-           FROM pay_link_sms WHERE created_at > NOW() - INTERVAL 1 DAY AND result<>'limited' AND id<=?`,
-        [pay_ord, phone_key, phone_key, ip_key, brand_id, pay_ord, issue, phone_key, 다시보내기간격, id]);
+           FROM pay_link_sms WHERE brand_id=? AND created_at > NOW() - INTERVAL 1 DAY AND result<>'limited' AND id<=?`,
+        [pay_ord, phone_key, pay_ord, issue, phone_key, 다시보내기간격, brand_id, id]);
     const 넘음 = Object.keys(문자한도).find((k) => Number(n?.[k]) > 문자한도[k]);
     const 방금 = Number(n?.방금) > 1;
     if (!넘음 && !방금) return { id };
     await writePool.query(`UPDATE pay_link_sms SET result='limited' WHERE id=?`, [id]);
-    if (넘음 === '몰하루') logger.error(`[링크문자] 몰 하루 한도 ${문자한도.몰하루}통을 넘음 brand_id=${brand_id} — 장난 발송인지 확인 필요`);
-    else if (넘음) logger.info(`[링크문자] 횟수 제한(${넘음}) brand_id=${brand_id} pay_ord=${pay_ord}`);
+    if (넘음) logger.info(`[링크문자] 횟수 제한(${넘음}) brand_id=${brand_id} pay_ord=${pay_ord}`);
     return { 막힘: 넘음 ? 'limited' : 'too_soon' };
 };
 
